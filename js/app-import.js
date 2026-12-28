@@ -34,7 +34,7 @@ function guessCategory(desc) {
 function newImpState() {
   return {
     step: 'input', raw: '', fileName: '', kind: '', error: '',
-    rows: [], headerIdx: 0, map: {}, order: 'dmy', invert: false,
+    rows: [], headerIdx: 0, map: {}, order: 'dmy', invert: false, mode: '',
     accountId: ((statementAccounts()[0] || payableAccounts()[0]) || {}).id || null,
     txns: [], credits: 0, bulkCat: ''
   };
@@ -102,6 +102,78 @@ function buildTxns(rawList) {
   return txns;
 }
 
+/* estadística rápida de las columnas numéricas (para sugerir cuál es el monto) */
+function impColStats(imp) {
+  const stats = {};
+  const skip = {};
+  if (imp.map.date !== null && imp.map.date !== undefined) skip[imp.map.date] = 1;
+  if (imp.map.desc !== null && imp.map.desc !== undefined) skip[imp.map.desc] = 1;
+  const start = imp.headerIdx + 1;
+  const end = Math.min(imp.rows.length, start + 40);
+  for (let i = start; i < end; i++) {
+    const r = imp.rows[i] || [];
+    for (let c = 0; c < r.length; c++) {
+      if (skip[c]) continue;
+      const raw = String(r[c] === undefined ? '' : r[c]).trim();
+      if (!raw || /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}$/.test(raw)) continue;
+      const v = PFParsers.parseAmount(raw);
+      if (v === null || isNaN(v) || v === 0) continue;
+      if (!stats[c]) stats[c] = { n: 0, neg: 0, pos: 0 };
+      stats[c].n++; if (v < 0) stats[c].neg++; else stats[c].pos++;
+    }
+  }
+  return stats;
+}
+function impPickAmountCol(imp) {
+  const stats = impColStats(imp);
+  const hdr = imp.rows[imp.headerIdx] || [];
+  let best = null, bestScore = -1;
+  Object.keys(stats).forEach(k => {
+    const c = Number(k);
+    const h = String(hdr[c] || '').toLowerCase();
+    let sc = stats[k].n + (stats[k].neg > 0 ? 3 : 0);
+    if (/monto|importe|amount|valor|mto/.test(h)) sc += 10;
+    if (sc > bestScore) { bestScore = sc; best = c; }
+  });
+  return best;
+}
+function impPickDebitCreditCols(imp) {
+  const stats = impColStats(imp);
+  const hdr = imp.rows[imp.headerIdx] || [];
+  let debit = null, credit = null, dScore = -1, cScore = -1;
+  Object.keys(stats).forEach(k => {
+    const c = Number(k), s = stats[k];
+    const h = String(hdr[c] || '').toLowerCase();
+    let dsc = s.neg * 2 + (/debit|cargo|retiro|consumo/.test(h) ? 10 : 0);
+    let csc = s.pos * 2 + (/credit|abono|deposito|pago/.test(h) ? 10 : 0);
+    if (dsc > dScore && s.neg > 0) { dScore = dsc; debit = c; }
+    if (csc > cScore && s.pos > 0) { cScore = csc; credit = c; }
+  });
+  if (debit !== null && credit === debit) credit = null;
+  return { debit: debit, credit: credit };
+}
+function impModePick(val) {
+  const imp = ensureImp();
+  const sh = document.querySelector('#view');
+  if (sh) {
+    ['date', 'desc', 'amount', 'debit', 'credit'].forEach(k => {
+      const el = sh.querySelector('[data-fk="impMap"][data-col="' + k + '"]');
+      if (el) imp.map[k] = el.value === '' ? null : Number(el.value);
+    });
+  }
+  imp.mode = val;
+  if (val === 'one' && (imp.map.amount === undefined || imp.map.amount === null)) {
+    const c = impPickAmountCol(imp);
+    if (c !== null) imp.map.amount = c;
+  }
+  if (val === 'two') {
+    const p = impPickDebitCreditCols(imp);
+    if (imp.map.debit === undefined || imp.map.debit === null) imp.map.debit = p.debit;
+    if (imp.map.credit === undefined || imp.map.credit === null) imp.map.credit = p.credit;
+  }
+  render();
+}
+
 function txnsFromMap() {
   const imp = ensureImp();
   const sh = document.querySelector('#view');
@@ -111,6 +183,10 @@ function txnsFromMap() {
   };
   const map = { date: get('date'), desc: get('desc'), amount: get('amount'), debit: get('debit'), credit: get('credit') };
   imp.map = map;
+  const mode = imp.mode || ((map.amount === null && (map.debit !== null || map.credit !== null)) ? 'two' : 'one');
+  imp.mode = mode;
+  if (mode === 'one' && map.amount === null) { toast('Elige la columna donde viene el monto'); return; }
+  if (mode === 'two' && map.debit === null && map.credit === null) { toast('Elige la columna de débito (cargos)'); return; }
   const orderEl = sh.querySelector('[data-act="impOrder"].on');
   if (orderEl) imp.order = orderEl.getAttribute('data-val');
   const invEl = sh.querySelector('[data-fk="impInvert"]');
@@ -122,17 +198,21 @@ function txnsFromMap() {
     if (!date) continue;
     const desc = map.desc !== null ? String(r[map.desc] || '').replace(/\s+/g, ' ').trim() : '';
     let amt = null;
-    if (map.debit !== null && String(r[map.debit] === undefined ? '' : r[map.debit]).trim() !== '') {
-      const dv = PFParsers.parseAmount(r[map.debit]);
-      if (dv) amt = -Math.abs(dv);
-    }
-    if (amt === null && map.credit !== null && map.amount === null && String(r[map.credit] === undefined ? '' : r[map.credit]).trim() !== '') {
-      const cv = PFParsers.parseAmount(r[map.credit]);
-      if (cv) amt = Math.abs(cv); // abono: buildTxns lo cuenta como crédito
-    }
-    if (amt === null && map.amount !== null) {
-      const av = PFParsers.parseAmount(r[map.amount]);
-      if (av !== null) amt = imp.invert ? -av : av;
+    if (mode === 'two') {
+      if (map.debit !== null && String(r[map.debit] === undefined ? '' : r[map.debit]).trim() !== '') {
+        const dv = PFParsers.parseAmount(r[map.debit]);
+        if (dv) amt = -Math.abs(dv);
+      }
+      if (amt === null && map.credit !== null && String(r[map.credit] === undefined ? '' : r[map.credit]).trim() !== '') {
+        const cv = PFParsers.parseAmount(r[map.credit]);
+        if (cv) amt = Math.abs(cv); // abono: buildTxns lo cuenta como crédito
+      }
+    } else {
+      const raw = String(r[map.amount] === undefined ? '' : r[map.amount]).trim();
+      if (raw !== '') {
+        const av = PFParsers.parseAmount(raw);
+        if (av !== null && !isNaN(av)) amt = imp.invert ? -av : av; // negativo = compra; positivo = pago/abono
+      }
     }
     if (amt === null || amt === 0) continue;
     out.push({ date: date, desc: desc, amount: amt });
@@ -175,6 +255,7 @@ function viewImportar() {
     const label = i => { const h = String(hdr[i] === undefined ? '' : hdr[i]).trim(); return h ? h.slice(0, 28) : 'Columna ' + (i + 1); };
     const opts = (sel) => '<option value="">—</option>' + Array.from({ length: cols }, (_, i) => '<option value="' + i + '"' + (sel === i ? ' selected' : '') + '>' + esc(label(i)) + '</option>').join('');
     const col = k => (imp.map[k] === undefined || imp.map[k] === null) ? '' : imp.map[k];
+    const mode = imp.mode || ((col('amount') === '' && (col('debit') !== '' || col('credit') !== '')) ? 'two' : 'one');
     html += '<div class="card"><h2 style="font-size:17px">Así leí el archivo</h2>' +
       '<div class="small" style="margin-top:4px">' + imp.rows.length + ' filas · ' + cols + ' columnas. Revisa las primeras y ajusta si hace falta.</div>' +
       '<div class="tbl-wrap" style="margin-top:10px"><table class="amort" style="min-width:0;font-size:11.5px"><tbody>' +
@@ -182,10 +263,15 @@ function viewImportar() {
       '</tbody></table></div>' +
       '<div class="field"><label>Columna de fecha</label><select class="input" data-fk="impMap" data-col="date">' + opts(col('date')) + '</select></div>' +
       '<div class="field"><label>Columna de descripción</label><select class="input" data-fk="impMap" data-col="desc">' + opts(col('desc')) + '</select></div>' +
-      '<div class="field"><label>Columna de monto (con signo)</label><select class="input" data-fk="impMap" data-col="amount">' + opts(col('amount')) + '</select></div>' +
-      '<div class="row2"><div><label class="flabel" style="display:block;margin-bottom:6px">Débito / cargo</label><select class="input" data-fk="impMap" data-col="debit">' + opts(col('debit')) + '</select></div>' +
-      '<div><label class="flabel" style="display:block;margin-bottom:6px">Crédito / abono</label><select class="input" data-fk="impMap" data-col="credit">' + opts(col('credit')) + '</select></div></div>' +
-      '<div class="hint">Si tu archivo trae una sola columna de monto con signo, usa «monto». Si trae columnas separadas de cargo y abono, usa esas dos.</div>' +
+      '<div class="field"><span class="flabel">¿Cómo vienen los montos?</span><div class="seg" data-group="impMode">' +
+      '<button type="button" class="' + (mode !== 'two' ? 'on' : '') + '" data-act="impMode" data-val="one">Una columna (+ y −)</button>' +
+      '<button type="button" class="' + (mode === 'two' ? 'on' : '') + '" data-act="impMode" data-val="two">Débito y crédito</button></div></div>' +
+      (mode === 'two'
+        ? '<div class="row2"><div><label class="flabel" style="display:block;margin-bottom:6px">Columna de débito / cargo</label><select class="input" data-fk="impMap" data-col="debit">' + opts(col('debit')) + '</select></div>' +
+          '<div><label class="flabel" style="display:block;margin-bottom:6px">Columna de crédito / abono</label><select class="input" data-fk="impMap" data-col="credit">' + opts(col('credit')) + '</select></div></div>' +
+          '<div class="hint">La columna de cargos son tus compras (se importan); la de abonos o pagos se usa solo para descartar esos movimientos.</div>'
+        : '<div class="field"><label>Columna del monto (+ y −)</label><select class="input" data-fk="impMap" data-col="amount">' + opts(col('amount')) + '</select>' +
+          '<div class="hint">Los montos <b>negativos</b> son compras (se importan como gastos) y los <b>positivos</b> son pagos o abonos (se ignoran). Si en tu estado de cuenta las compras vienen en positivo, marca la casilla de invertir signo.</div></div>') +
       '<div class="field"><span class="flabel">Orden de la fecha</span><div class="seg">' +
       '<button type="button" class="' + (imp.order !== 'mdy' ? 'on' : '') + '" data-act="impOrder" data-val="dmy">Día/Mes/Año</button>' +
       '<button type="button" class="' + (imp.order === 'mdy' ? 'on' : '') + '" data-act="impOrder" data-val="mdy">Mes/Día/Año</button></div></div>' +
@@ -202,8 +288,8 @@ function viewImportar() {
       '<div class="field"><label>Cuenta / tarjeta</label><select class="input" data-fk="impAcc">' +
       statementAccounts().map(a => '<option value="' + a.id + '"' + (a.id === imp.accountId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') + '</select></div>' +
       '<div class="field"><label>Categoría para los seleccionados</label><select class="input" data-fk="impBulkCat"><option value="">— elegir —</option>' +
-      S.categories.map(c => '<option value="' + c.id + '">' + c.emoji + ' ' + esc(c.name) + '</option>').join('') + '</select></div>' +
-      '</div>';
+      S.categories.map(c => '<option value="' + c.id + '">' + c.emoji + ' ' + esc(c.name) + '</option>').join('') + '</select>' +
+      '<div class="hint">Marca las casillas de los movimientos y elige aquí para ponérsela a todos de una vez. También puedes cambiarla fila por fila en la lista de abajo.</div></div>';
 
     html += '<div class="rows" style="margin-top:12px">';
     imp.txns.forEach((t, i) => {
@@ -212,13 +298,16 @@ function viewImportar() {
         '<div class="rmain"><div class="rtitle" style="white-space:normal">' + esc(t.desc) + '</div>' +
         '<div class="rsub">' + fmtDay(t.date, true) + (t.dup ? ' · <span class="badge warn">ya registrado</span>' : '') + '</div>' +
         '<select class="input" data-fk="impRowCat" data-i="' + i + '" style="margin-top:6px;padding:6px 8px;font-size:13px;border-radius:9px">' +
+        (t.catId ? '' : '<option value="" selected>📦 Sin categoría</option>') +
         S.categories.map(c => '<option value="' + c.id + '"' + (c.id === t.catId ? ' selected' : '') + '>' + c.emoji + ' ' + esc(c.name) + '</option>').join('') +
         '</select></div>' +
         '<div class="ramt">' + money(t.amount) + '</div></div>';
     });
     html += '</div>';
-    if (!imp.txns.length) html += '<div class="card"><div class="empty"><div class="e-ico">🔍</div><p>No encontré cargos (gastos) en este archivo. Puede que solo tenga abonos o que el mapeo de columnas esté mal.</p></div></div>';
-    html += '<div class="btn-row"><button class="btn" data-act="impReset">Empezar de nuevo</button>' +
+    if (!imp.txns.length) html += '<div class="card"><div class="empty"><div class="e-ico">🔍</div><p>No encontré cargos (gastos) en este archivo.</p>' +
+      (imp.kind === 'csv' ? '<p class="small" style="margin-top:-4px">Revisa la columna del monto y, si tu banco trae las compras en positivo, vuelve atrás y marca «invertir signo».</p><button class="btn sm" data-act="impBackToMap">Volver al mapeo</button>' : '') + '</div></div>';
+    html += '<div class="btn-row">' + (imp.kind === 'csv' && imp.txns.length ? '<button class="btn" data-act="impBackToMap">Volver al mapeo</button>' : '') +
+      '<button class="btn" data-act="impReset">Empezar de nuevo</button>' +
       '<button class="btn primary" data-act="impCommit"' + (sel.length ? '' : ' disabled') + '>Importar ' + sel.length + ' gasto' + (sel.length === 1 ? '' : 's') + '</button></div>';
   }
   html += '</div>';

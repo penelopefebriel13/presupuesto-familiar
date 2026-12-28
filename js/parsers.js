@@ -134,12 +134,14 @@
     for (let i = 0; i < limit; i++) {
       const cells = rows[i].map(norm);
       const cols = {};
+      const used = {};
       let score = 0;
       for (const key of Object.keys(HDR)) {
         for (let c = 0; c < cells.length; c++) {
           if (cols[key] !== undefined) break;
+          if (used[c]) continue;
           if (HDR[key].some(h => cells[c] === h || cells[c].startsWith(h) || cells[c].includes(h))) {
-            cols[key] = c; score++;
+            cols[key] = c; used[c] = true; score++;
           }
         }
       }

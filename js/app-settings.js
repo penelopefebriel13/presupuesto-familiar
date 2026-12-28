@@ -313,6 +313,8 @@ document.addEventListener('click', function (ev) {
       break;
     }
     case 'impOrder': ensureImp().order = el.getAttribute('data-val'); render(); break;
+    case 'impMode': impModePick(el.getAttribute('data-val')); break;
+    case 'impBackToMap': { const im = ensureImp(); im.step = 'map'; im.error = ''; render(); window.scrollTo(0, 0); break; }
     case 'impReset': impReset(); break;
     case 'impSeeTxns': txnsFromMap(); break;
     case 'impCommit': impCommit(); break;
@@ -406,7 +408,21 @@ document.addEventListener('change', function (ev) {
   }
   if (fk === 'impBulkCat') {
     const imp = UI.imp;
-    if (imp && t.value) { imp.txns.forEach(x => { if (x.include) x.catId = t.value; }); render(); }
+    if (imp && t.value) {
+      let n = 0;
+      imp.txns.forEach(x => { if (x.include) { x.catId = t.value; n++; } });
+      document.querySelectorAll('#view select[data-fk="impRowCat"]').forEach(s => {
+        const i = Number(s.getAttribute('data-i'));
+        if (imp.txns[i] && imp.txns[i].include) s.value = t.value;
+      });
+      toast('Categoría aplicada a ' + n + ' gasto' + (n === 1 ? '' : 's'));
+    }
+    return;
+  }
+  if (fk === 'impRowCat') {
+    const imp = UI.imp;
+    const i = Number(t.getAttribute('data-i'));
+    if (imp && imp.txns[i]) imp.txns[i].catId = t.value || null;
     return;
   }
   if (fk === 'backupFile') {

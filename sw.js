@@ -1,5 +1,5 @@
 /* Presupuesto Familiar — service worker: caché para funcionar sin internet */
-const CACHE = 'pf-v15';
+const CACHE = 'pf-v17';
 const ASSETS = [
   './',
   './index.html',
