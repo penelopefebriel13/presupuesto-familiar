@@ -285,6 +285,7 @@ function cardCutBlock(acc) {
     (info.dueDate ? ' · vence pago: ' + esc(fmtDay(info.dueDate, true)) : '') + '</div>' +
     '<div class="small" style="margin-top:4px">Consumo desde el último corte: <b>' + esc(curJoin(info.spent) || 'sin gastos registrados') + '</b></div>' +
     '<div class="small">Estimado al corte (saldo + consumo): <b>' + esc(curJoin(info.est) || money(0, 2)) + '</b></div>' +
+    (acc.dueDay ? '<div class="small">Vencimiento del pago: <b>' + esc(fmtDay(info.dueDate || nextDueDate(acc.dueDay, todayISO()), true)) + '</b> · te aviso ' + (Number(S.settings.remindDays) > 0 ? Number(S.settings.remindDays) : 5) + ' días antes</div>' : '') +
     '</div>';
 }
 function cardOwedLine(acc, info, cur) {
@@ -292,7 +293,92 @@ function cardOwedLine(acc, info, cur) {
   const b = Number((info.bal || {})[cur]) || 0;
   const e = Number((info.est || {})[cur]) || 0;
   const otros = Object.keys(info.bal || {}).filter(c => c !== cur && Number(info.bal[c])).map(c => money(info.bal[c], 2, c)).join(' · ');
-  return 'Debes hoy en ' + acc.name + ': ' + money(b, 2, cur) + ' (al próximo corte ' + fmtDay(info.nextCut, true) + ', estimado ' + money(e, 2, cur) + ')' + (otros ? ' · además ' + otros : '') + '.';
+  const pd = cardPayDue(acc);
+  return 'Debes hoy en ' + acc.name + ': ' + money(b, 2, cur) + ' (al próximo corte ' + fmtDay(info.nextCut, true) + ', estimado ' + money(e, 2, cur) + ')' + (otros ? ' · además ' + otros : '') +
+    (pd ? '. Vence pago el ' + fmtDay(pd.due, true) + ' (' + (pd.days === 0 ? 'hoy' : pd.days === 1 ? 'mañana' : 'en ' + pd.days + ' días') + ').' : '.');
+}
+
+/* vencimiento del pago de la tarjeta (el próximo día de pago) */
+function cardPayDue(acc, today) {
+  if (!acc || acc.type !== 'credito' || !acc.dueDay) return null;
+  const t = today || todayISO();
+  const due = nextDueDate(acc.dueDay, t);
+  const bal = accBalances(acc);
+  const hasDebt = Object.keys(bal).some(c => (Number(bal[c]) || 0) > 0);
+  return { due: due, days: daysBetween(t, due), bal: bal, hasDebt: hasDebt };
+}
+function cardDueText(acc) {
+  const pd = cardPayDue(acc);
+  if (!pd) return '';
+  return 'Vence pago: ' + fmtDay(pd.due, true) + ' (' + (pd.days === 0 ? 'hoy' : pd.days === 1 ? 'mañana' : 'en ' + pd.days + ' días') + ')' + (pd.hasDebt ? ' · debes ' + curJoin(pd.bal, 2) : '');
+}
+function cardPayMsg(a, info) {
+  const pd = info || cardPayDue(a);
+  if (!pd) return '';
+  return '💳 ' + a.name + ': ' + (curJoin(pd.bal, 2) || 'sin saldo') + ' — vence el ' + fmtDay(pd.due, true) + ' (' + (pd.days === 0 ? 'hoy' : pd.days === 1 ? 'mañana' : 'en ' + pd.days + ' días') + ').\nPresupuesto Familiar.';
+}
+function cardPayMail(id) {
+  const a = accById(id);
+  const pd = a ? cardPayDue(a) : null;
+  if (!pd) { toast('Esa tarjeta no tiene día de pago'); return; }
+  location.href = 'mailto:?subject=' + encodeURIComponent('Pago de ' + a.name + ' · vence ' + fmtDay(pd.due, true)) + '&body=' + encodeURIComponent(cardPayMsg(a, pd));
+}
+function cardPayWa(id) {
+  const a = accById(id);
+  const pd = a ? cardPayDue(a) : null;
+  if (!pd) { toast('Esa tarjeta no tiene día de pago'); return; }
+  window.open('https://wa.me/?text=' + encodeURIComponent(cardPayMsg(a, pd)), '_blank');
+}
+function phoneNotify(title, body) {
+  try {
+    if (window.Notification && Notification.permission === 'granted') {
+      new Notification(title, { body: body, icon: './icons/icon-180.png', badge: './icons/icon-180.png', tag: 'pf-' + title });
+    }
+  } catch (e) { }
+}
+function askNotifyPerm() {
+  if (!window.Notification) { toast('Este navegador no permite notificaciones'); return; }
+  if (Notification.permission === 'granted') { toast('Las notificaciones del teléfono ya están activas'); return; }
+  if (Notification.permission === 'denied') { toast('Las notificaciones están bloqueadas: actívalas en los ajustes del navegador o de la app'); return; }
+  Notification.requestPermission().then(p => { toast(p === 'granted' ? 'Notificaciones del teléfono activadas' : 'No se activaron las notificaciones'); });
+}
+
+/* aviso de pago de tarjeta: X días antes del vencimiento (o el mismo día), una vez por vencimiento */
+function showCardDueBanner(a, pd) {
+  const box = document.getElementById('apBanner');
+  if (!box) return;
+  const when = pd.days === 0 ? 'vence hoy' : (pd.days === 1 ? 'vence mañana' : 'vence en ' + pd.days + ' días');
+  box.innerHTML = '<div class="apb">' +
+    '<div class="apb-head"><b>💳 ' + esc(a.name) + ' · ' + when + '</b><button class="x" data-act="apDismiss" aria-label="Cerrar">✕</button></div>' +
+    '<div class="apb-amt">' + esc(curJoin(pd.bal, 2) || money(0, 2)) + '</div>' +
+    '<div class="rsub">Pago el ' + esc(fmtDay(pd.due, true)) + '. Regístralo con esa fecha y te queda la deuda al día.</div>' +
+    '<div class="btn-row" style="margin-top:10px"><button class="btn primary sm" data-act="cardDuePay" data-id="' + a.id + '">Pagar tarjeta</button>' +
+    '<button class="btn sm" data-act="cardPayMail" data-id="' + a.id + '">Correo</button>' +
+    '<button class="btn sm" data-act="cardPayWa" data-id="' + a.id + '">WhatsApp</button>' +
+    '<button class="btn sm" data-act="apDismiss">Entendido</button></div>' +
+    '</div>';
+  box.classList.add('show');
+  try { positionToast(); } catch (e) { }
+  phoneNotify('💳 ' + a.name + ' · ' + when, (curJoin(pd.bal, 2) || '') + ' — vence el ' + fmtDay(pd.due, true));
+}
+function cardPayNotifyOnOpen() {
+  const today = todayISO();
+  const ahead = Number(S.settings.remindDays) > 0 ? Number(S.settings.remindDays) : 5;
+  S.settings.cardDueNotified = S.settings.cardDueNotified || {};
+  const notif = S.settings.cardDueNotified;
+  const cards = S.accounts.filter(a => a.type === 'credito' && a.dueDay);
+  for (let i = 0; i < cards.length; i++) {
+    const a = cards[i];
+    const pd = cardPayDue(a, today);
+    if (!pd || !pd.hasDebt) continue;
+    if (pd.days < 0 || pd.days > ahead) continue;
+    const key = a.id + '|' + pd.due;
+    if (notif[key]) continue;
+    notif[key] = true;
+    saveState();
+    showCardDueBanner(a, pd);
+    return;
+  }
 }
 
 /* ---------- hoja de cuenta ---------- */

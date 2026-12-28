@@ -71,6 +71,7 @@ function openExpenseSheet(id, defaults, override) {
         ? '«' + esc(acc ? acc.name : '') + '» es una tarjeta en ' + esc(curSym(curChoices[0])) + ': el gasto se registra en ' + esc(curSym(curChoices[0])) + ', sin convertir. Solo para los totales del mes (que están en ' + esc(curSym(baseCur())) + ') se usa la tasa del Banco Central.'
         : '«' + esc(acc ? acc.name : '') + '» tiene saldo en ' + curList.map(c => esc(curSym(c))).join(' y ') + '; elige la moneda en que pagaste: cada moneda lleva su propio balance.')
       : 'Si el gasto fue en dólares (o euros), elige esa moneda: se convierte a ' + esc(curSym(baseCur())) + ' con la tasa' + (fxRate('USD') > 0 ? ' (1 US$ = ' + money(fxRate('USD'), 2, baseCur()) + ')' : '') + '.') +
+    (isCard && acc && acc.dueDay && typeof cardDueText === 'function' ? '<br><b>' + esc(cardDueText(acc)) + '</b>' : '') +
     (rateMissing.length ? '<br>⚠️ Falta la tasa de ' + rateMissing.map(c => esc(curSym(c))).join(', ') + ': ponla en Ajustes → Tipo de cambio.' : '') +
     '</div></div>';
 

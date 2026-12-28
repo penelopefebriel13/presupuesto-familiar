@@ -100,7 +100,9 @@ function openTransferSheet(preset) {
   html += '<div class="field" style="margin-top:12px"><div class="amount-wrap"><span class="cur">' + esc(curSym(cur)) + '</span>' +
     '<input data-fk="tamount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(preAmt === '' ? '' : String(preAmt)) + '" aria-label="Monto"></div></div>';
   if (isCC && ccInfo) {
+    const ccDue = cardPayDue(to);
     html += '<div class="hint" id="trOwed" style="margin-top:-4px">' + esc(cardOwedLine(to, ccInfo, cur)) + '</div>' +
+      (ccDue ? '<div class="hint" style="margin-top:-6px"><b>Vence el pago: ' + esc(fmtDay(ccDue.due, true)) + ' (' + (ccDue.days === 0 ? 'hoy' : ccDue.days === 1 ? 'mañana' : 'en ' + ccDue.days + ' días') + ')</b> · pon esa fecha abajo en «Fecha» y te queda registrado el día del pago.</div>' : '') +
       '<div class="btn-row" style="margin-top:8px"><button class="btn sm" data-act="payCardFull" data-id="' + to.id + '">Pagar todo lo que debo de esta tarjeta</button></div>';
   }
 
@@ -110,8 +112,9 @@ function openTransferSheet(preset) {
       '</div><div class="hint">«' + esc(to ? to.name : '') + '» tiene saldo en ' + curs.map(c => esc(curSym(c))).join(' y ') + '.</div></div>';
   }
 
+  const defDate = (isCC && p.date === undefined && cardPayDue(to)) ? cardPayDue(to).due : (p.date || todayISO());
   html += '<div class="row2">' +
-    '<div><div class="flabel">Fecha</div><input class="input" data-fk="tdate" type="date" value="' + esc(p.date || todayISO()) + '"></div>' +
+    '<div><div class="flabel">Fecha' + (isCC ? ' de pago' : '') + '</div><input class="input" data-fk="tdate" type="date" value="' + esc(defDate) + '"></div>' +
     '<div><div class="flabel">Nota (opcional)</div><input class="input" data-fk="tnote" type="text" placeholder="Ej.: pago mínima" value="' + esc(p.note || '') + '"></div></div>';
 
   html += '<div class="hint" id="trHint" style="margin-top:10px">' + esc(transferHint(from, to, cur, linked)) + '</div>';
@@ -154,7 +157,7 @@ function payCardFull(id) {
   const info = cardCutInfo(to, todayISO());
   const owed = round2(Number((info && info.bal || {})[cur]) || 0);
   if (!(owed > 0)) { toast('Esa tarjeta no tiene saldo pendiente en ' + cur); return; }
-  openTransferSheet(Object.assign({}, f, { kind: 'ccpay', toId: id, cur: cur, amount: owed }));
+  openTransferSheet(Object.assign({}, f, { kind: 'ccpay', toId: id, cur: cur, amount: owed, date: (cardPayDue(to) || {}).due }));
 }
 function changeTransferKind(kind) {
   const cur = transferSheetRead();
@@ -771,6 +774,7 @@ function showCardCutBanner(a, info) {
     '</div>';
   box.classList.add('show');
   try { positionToast(); } catch (e) { }
+  if (typeof phoneNotify === 'function') phoneNotify('💳 ' + a.name + ' · ' + when, estTxt + ' al corte del ' + fmtDay(info.nextCut, true));
 }
 function cardCutNotifyOnOpen() {
   const today = todayISO();
@@ -789,6 +793,23 @@ function cardCutNotifyOnOpen() {
     showCardCutBanner(a, info);
     return;
   }
+}
+
+/* resumen de próximos pagos para mandar por correo o WhatsApp */
+function dueSummaryText(days) {
+  const items = dueItems(days || 15);
+  if (!items.length) return '';
+  return 'Próximos pagos:\n' + items.map(it => '• ' + fmtDay(it.date, true) + ' — ' + it.title + (it.amount ? ': ' + money(it.amount, 0) : '')).join('\n') + '\nPresupuesto Familiar.';
+}
+function dueMail() {
+  const t = dueSummaryText(15);
+  if (!t) { toast('No hay pagos próximos'); return; }
+  location.href = 'mailto:?subject=' + encodeURIComponent('Próximos pagos · Presupuesto Familiar') + '&body=' + encodeURIComponent(t);
+}
+function dueWa() {
+  const t = dueSummaryText(15);
+  if (!t) { toast('No hay pagos próximos'); return; }
+  window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank');
 }
 
 /* tarjeta de Inicio con los pagos más cercanos */
@@ -818,6 +839,10 @@ function viewVencimientos() {
   html += '<div class="card"><label class="check"><input type="checkbox" data-fk="reminders"' + (on ? ' checked' : '') + '><span><b>Recordarme los vencimientos</b> al abrir la app</span></label>' +
     '<div class="row2" style="margin-top:8px"><div><div class="flabel">Avisarme con cuántos días</div><input class="input" data-fk="remindDays" type="number" inputmode="numeric" min="1" max="60" value="' + esc(String(ahead)) + '"></div><div></div></div>' +
     '<div class="hint">Se revisan las fechas de pago de tus tarjetas (vencimiento del pago), los préstamos, las deudas personales con fecha y los gastos fijos con «recordármelo». La app no puede mandar avisos con la app cerrada; para eso descarga el calendario.</div></div>';
+  html += '<div class="btn-row" style="margin-top:8px"><button class="btn sm" data-act="notifyPerm">🔔 Activar notificaciones del teléfono</button>' +
+    '<button class="btn sm" data-act="dueMail">✉️ Enviar por correo</button>' +
+    '<button class="btn sm" data-act="dueWa">🟢 Enviar por WhatsApp</button></div>';
+  html += '<div class="hint">El correo y WhatsApp se abren con el mensaje listo para enviar (la app no manda mensajes sola). Si activas las notificaciones del teléfono, además del aviso dentro de la app te llega una notificación.</div>';
 
   if (!items.length) {
     html += '<div class="card" style="margin-top:12px"><div class="empty"><div class="e-ico">📅</div>' +

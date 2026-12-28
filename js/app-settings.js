@@ -280,6 +280,12 @@ document.addEventListener('click', function (ev) {
     case 'saveTransfer': saveTransferFromSheet(); break;
     case 'payCardFull': payCardFull(el.getAttribute('data-id')); break;
     case 'cardCutPay': { const id = el.getAttribute('data-id'); apDismiss(); openTransferSheet({ kind: 'ccpay', toId: id }); break; }
+    case 'cardDuePay': { const id = el.getAttribute('data-id'); const a = accById(id); const pd = a ? cardPayDue(a) : null; apDismiss(); openTransferSheet({ kind: 'ccpay', toId: id, date: pd ? pd.due : undefined }); break; }
+    case 'cardPayMail': cardPayMail(el.getAttribute('data-id')); break;
+    case 'cardPayWa': cardPayWa(el.getAttribute('data-id')); break;
+    case 'notifyPerm': askNotifyPerm(); break;
+    case 'dueMail': dueMail(); break;
+    case 'dueWa': dueWa(); break;
     case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
     case 'deleteTransfer': deleteTransfer(el.getAttribute('data-id')); break;
     case 'openRec': openRecurringSheet(el.getAttribute('data-id'), el.getAttribute('data-kind') ? { kind: el.getAttribute('data-kind') } : null); break;
@@ -568,6 +574,8 @@ function init() {
   setTimeout(function () { try { if (typeof budgetNotifyOnOpen === 'function') budgetNotifyOnOpen(); } catch (e) { } }, 700);
   // aviso de corte de tarjeta (2 días antes o el mismo día)
   setTimeout(function () { try { if (typeof cardCutNotifyOnOpen === 'function') cardCutNotifyOnOpen(); } catch (e) { } }, 1600);
+  // aviso de vencimiento del pago de la tarjeta (X días antes según Ajustes)
+  setTimeout(function () { try { if (typeof cardPayNotifyOnOpen === 'function') cardPayNotifyOnOpen(); } catch (e) { } }, 2100);
   // sincronización: si hay datos más recientes en la nube, ofrecerlos
   setTimeout(function () { try { if (typeof syncOnOpen === 'function') syncOnOpen(); } catch (e) { } }, 1200);
   // con el teclado abierto, subir el campo enfocado para que no lo tape (hojas en iPhone)

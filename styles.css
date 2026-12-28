@@ -227,7 +227,9 @@ table.amort tfoot td { font-weight: 700; border-top: 2px solid var(--line); bord
 #apBanner .apb-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; }
 #apBanner .apb-head .x { width: 28px; height: 28px; border-radius: 50%; border: 0; background: var(--bg); font-size: 13px; display: grid; place-items: center; flex: none; }
 #apBanner .apb-amt { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 2px 0; }
-#apBanner .btn-row { margin-top: 10px; }
+#apBanner .btn-row { margin-top: 10px; flex-wrap: wrap; }
+#apBanner .btn-row .btn { flex: 1 1 40%; min-width: 0; white-space: normal; }
+#apBanner .rsub { white-space: normal; }
 
 /* ---------- varios ---------- */
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 14px; }
