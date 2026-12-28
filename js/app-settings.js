@@ -393,6 +393,11 @@ document.addEventListener('change', function (ev) {
     st.fileName = f.name;
     const acc = document.querySelector('#view [data-fk="impAcc"]');
     if (acc) st.accountId = acc.value;
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      st.error = 'Este archivo es un PDF y la app no lo puede leer directamente. Ábrelo en Archivos, mantén pulsado el texto, elige «Seleccionar todo» y «Copiar», y pégalo abajo en «O pega el texto». También puedes descargar el estado de cuenta en CSV u OFX desde la banca en línea.';
+      render();
+      return;
+    }
     const rd = new FileReader();
     rd.onload = function () { processRaw(decodeBuf(rd.result)); render(); };
     rd.onerror = function () { toast('No se pudo leer el archivo'); };

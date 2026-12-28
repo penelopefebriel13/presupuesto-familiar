@@ -157,15 +157,16 @@ function viewImportar() {
       '<div class="field"><label>¿De qué tarjeta o cuenta es?</label><select class="input" data-fk="impAcc">' +
       statementAccounts().map(a => '<option value="' + a.id + '"' + (a.id === st.accountId ? ' selected' : '') + '>' + esc(a.name) + (a.last4 ? ' •••• ' + esc(a.last4) : '') + '</option>').join('') +
       '</select><div class="hint">Si no está la tarjeta, agrégala primero en Ajustes → Cuentas y tarjetas.</div></div>' +
-      '<div class="field"><label>Archivo</label><input class="input" type="file" data-fk="impFile" accept=".csv,.txt,.ofx,.qfx,text/csv,text/plain,application/x-ofx"></div>' +
+      '<div class="field"><label>Archivo</label><input class="input" type="file" data-fk="impFile" accept=".csv,.txt,.ofx,.qfx,.pdf,text/csv,text/plain,application/x-ofx,application/pdf"><div class="hint">CSV, TXT, OFX o QFX. Si eliges un <b>PDF</b>, la app te indica cómo pasar su texto al recuadro de abajo.</div></div>' +
       '<div class="field"><label>O pega el texto</label><textarea class="input" data-fk="impPaste" rows="5" placeholder="15/01/2026  SUPERMERCADO BRAVO  1,250.00&#10;16/01/2026  COLMADO LA ESQUINA  450.00"></textarea>' +
       '<div class="hint">Sirve para copiar y pegar de un PDF o de la banca en línea: una línea por movimiento, con la fecha al inicio y el monto al final.</div></div>' +
       '<div class="btn-row"><button class="btn primary block" data-act="impPasteGo">Leer texto pegado</button></div>' +
-      (st.error ? '<div class="card" style="margin-top:12px;background:var(--danger-soft);border-color:transparent;color:var(--danger)"><b>No se pudo leer</b><div class="small" style="color:inherit">' + esc(st.error) + '</div></div>' : '') +
+      (st.error ? '<div class="card" style="margin-top:12px;background:var(--danger-soft);border-color:transparent;color:var(--danger)"><b>' + (/^Este archivo es un PDF/.test(st.error) ? 'Los PDF no se leen directamente' : 'No se pudo leer') + '</b><div class="small" style="color:inherit">' + esc(st.error) + '</div></div>' : '') +
       '</div>' +
       '<div class="card" style="margin-top:12px"><b>Qué formatos sirven</b>' +
       '<ul class="steps"><li><b>OFX / QFX</b>: el que exportan la mayoría de los bancos (Popular, Banreservas, BHD, Scotiabank). Se lee solo.</li>' +
       '<li><b>CSV o Excel guardado como CSV</b>: detecta las columnas de fecha, descripción y monto (o débito/crédito).</li>' +
+      '<li><b>PDF</b>: no se lee solo (la app funciona sin internet y sin librerías externas). Ábrelo en Archivos, mantén pulsado el texto, «Seleccionar todo» → «Copiar», y pégalo abajo en «O pega el texto».</li>' +
       '<li><b>Texto copiado</b>: pega las líneas si tu banca solo da PDF.</li></ul>' +
       '<div class="small" style="margin-top:8px">Se importan los cargos (compras y consumos). Los pagos y abonos se ignoran porque no son gastos.</div></div>';
   } else if (imp.step === 'map') {
