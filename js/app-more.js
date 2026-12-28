@@ -302,7 +302,48 @@ function recMonthlyEq(amount, every, unit) {
   return a / e;
 }
 
+/* ---------- pago de tarjeta como fijo (recurrente): saca el dinero de una cuenta y baja la deuda ---------- */
+function recTransferParts(r) {
+  const to = accById(r.toId);
+  if (!to) return [];
+  if (r.autoAmount) {
+    const bal = accBalances(to);
+    const out = [];
+    Object.keys(bal).forEach(c => { const v = Number(bal[c]) || 0; if (v > 0) out.push({ cur: c, amount: round2(v) }); });
+    return out;
+  }
+  const cur = r.currency || (accCurrencies(to)[0] || baseCur());
+  const amt = round2(Number(r.amount) || 0);
+  return amt > 0 ? [{ cur: cur, amount: amt }] : [];
+}
+function createRecurringTransfer(r, dateISO) {
+  const from = accById(r.fromId), to = accById(r.toId);
+  if (!from || !to) return null;
+  const parts = recTransferParts(r);
+  S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
+  let last = null;
+  parts.forEach(p => {
+    const cur = p.cur, amount = p.amount;
+    const amountBase = round2(amount * (cur === baseCur() ? 1 : (fxRate(cur) || 1)));
+    const applied = [];
+    const push = (acc, c, d) => { const x = accBalanceDelta(acc, c, d); if (x) applied.push(x); };
+    if (from.type === 'credito') push(from, accCurrencies(from)[0] || baseCur(), +amount);
+    else push(from, baseCur(), -amountBase);
+    if (to.type === 'credito') push(to, cur, -amount);
+    else if (to.type === 'prestamo' || to.type === 'deuda') push(to, baseCur(), -amountBase);
+    else push(to, baseCur(), +amountBase);
+    const rec = {
+      id: uid(), date: dateISO, kind: 'ccpay', fromId: from.id, toId: to.id, amount: amount, cur: cur,
+      amountBase: amountBase, note: r.name || 'Pago fijo de tarjeta', applied: applied, createdAt: Date.now(), recId: r.id
+    };
+    S.transfers.push(rec);
+    last = rec;
+  });
+  return last;
+}
+
 function createRecurringExpense(r, dateISO) {
+  if (r.kind === 'transfer') return createRecurringTransfer(r, dateISO);
   const acc = accById(r.accId);
   const cur = r.currency || ((acc && acc.type === 'credito') ? (accCurrencies(acc)[0] || baseCur()) : baseCur());
   const fx = cur === baseCur() ? 1 : (fxRate(cur) || 1);
@@ -364,7 +405,7 @@ function runRecurringItem(id) {
   closeSheet();
   UI.month = monthKey(todayISO());
   render();
-  toast((r.kind === 'ingreso' ? 'Ingreso' : 'Gasto') + ' «' + r.name + '» registrado');
+  toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? 'Pago de tarjeta' : 'Gasto')) + ' «' + r.name + '» registrado');
 }
 
 function openRecurringSheet(id, preset) {
@@ -375,18 +416,40 @@ function openRecurringSheet(id, preset) {
   const cats = topCategories();
   if (!d.catId && cats.length) d.catId = cats[0].id;
 
-  let html = sheetHead(r ? (d.kind === 'ingreso' ? 'Editar ingreso fijo' : 'Editar gasto fijo') : (d.kind === 'ingreso' ? 'Nuevo ingreso fijo' : 'Nuevo gasto fijo'),    d.kind === 'ingreso' ? 'Se repite solo: sueldo, alquiler que cobras, mesada…' : 'Se repite solo: alquiler, colegio, suscripciones…');
+  const isTr = d.kind === 'transfer';
+  const cashList = S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0);
+  const cardsList = S.accounts.filter(a => a.type === 'credito');
+  if (isTr) {
+    if (!d.fromId || !cashList.some(a => a.id === d.fromId)) d.fromId = (cashList[0] || {}).id || '';
+    if (!d.toId || !cardsList.some(a => a.id === d.toId)) d.toId = (cardsList[0] || {}).id || '';
+  }
+  let html = sheetHead(r ? (isTr ? 'Editar pago fijo de tarjeta' : (d.kind === 'ingreso' ? 'Editar ingreso fijo' : 'Editar gasto fijo')) : (isTr ? 'Pago fijo de tarjeta' : (d.kind === 'ingreso' ? 'Nuevo ingreso fijo' : 'Nuevo gasto fijo')),
+    isTr ? 'Cada mes saca el dinero de una cuenta y paga tu tarjeta' : (d.kind === 'ingreso' ? 'Se repite solo: sueldo, alquiler que cobras, mesada…' : 'Se repite solo: alquiler, colegio, suscripciones…'));
   html += '<div class="field"><span class="flabel">¿Qué es?</span><div class="chips" data-group="rkind">' +
-    '<button type="button" class="chip' + (d.kind !== 'ingreso' ? ' on' : '') + '" data-act="chip" data-group="rkind" data-val="gasto">🧾 Gasto fijo</button>' +
+    '<button type="button" class="chip' + (d.kind === 'gasto' || !d.kind ? ' on' : '') + '" data-act="chip" data-group="rkind" data-val="gasto">🧾 Gasto fijo</button>' +
     '<button type="button" class="chip' + (d.kind === 'ingreso' ? ' on' : '') + '" data-act="chip" data-group="rkind" data-val="ingreso">💰 Ingreso (sueldo)</button>' +
+    '<button type="button" class="chip' + (isTr ? ' on' : '') + '" data-act="chip" data-group="rkind" data-val="transfer">💳 Pago de tarjeta</button>' +
     '</div></div>';
-  html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="' + (d.kind === 'ingreso' ? 'Ej.: Sueldo, Alquiler de apartamento' : 'Ej.: Alquiler, Netflix, Colegio') + '"></div>';
+  html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="' + (isTr ? 'Ej.: Pago Visa Popular' : (d.kind === 'ingreso' ? 'Ej.: Sueldo, Alquiler de apartamento' : 'Ej.: Alquiler, Netflix, Colegio')) + '"></div>';
+  if (isTr) {
+    html += '<div class="row2"><div><div class="flabel">De (sale el dinero)</div><select class="input" data-fk="recFrom">' +
+      (cashList.length ? cashList.map(a => '<option value="' + a.id + '"' + (a.id === d.fromId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>' +
+      '<div><div class="flabel">A (la tarjeta)</div><select class="input" data-fk="recTo">' +
+      (cardsList.length ? cardsList.map(a => '<option value="' + a.id + '"' + (a.id === d.toId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin tarjetas</option>') + '</select></div></div>';
+    html += '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="recAuto"' + (d.autoAmount ? ' checked' : '') + '><span>Calcular el monto solo cada mes con el saldo que debes en la tarjeta</span></label>';
+    html += '<div class="field"><label>Monto fijo (si no es automático)</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol(baseCur())) + '</span>' +
+      '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div>' +
+      '<div class="hint">Si marcas «calcular solo», cada mes se paga el saldo a pagar que tenga la tarjeta en ese momento (en todas sus monedas). Si un mes cambió, edita el pago registrado o crea el fijo con monto manual.</div></div>';
+  } else {
   html += '<div class="field"><label>Monto (' + esc(curSymbol(d.currency || baseCur())) + ')</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol(d.currency || baseCur())) + '</span>' +
     '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div></div>';
   html += '<div class="field"><span class="flabel">Moneda</span><div class="chips" data-group="rcur">' +
     ALL_CURS.map(c => '<button type="button" class="chip' + ((d.currency || baseCur()) === c ? ' on' : '') + '" data-act="chip" data-group="rcur" data-val="' + c + '">' + esc(CUR_LABEL[c] || c) + '</button>').join('') +
     '</div><div class="hint">Si es en dólares (o euros) se convierte a ' + esc(curSym(baseCur())) + ' con la tasa' + (fxRate('USD') > 0 ? ' (1 US$ = ' + money(fxRate('USD'), 2, baseCur()) + ')' : '') + '.</div></div>';
-  if (d.kind === 'ingreso') {
+  }
+  if (isTr) {
+    // el pago de tarjeta no lleva categoría ni cuenta de gasto
+  } else if (d.kind === 'ingreso') {
     // los ingresos no llevan categoría: solo a qué cuenta entran (efectivo, banco o ahorro)
     const assetAccs = S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0);
     if (!assetAccs.some(a => a.id === d.accId)) d.accId = (assetAccs[0] || {}).id || '';
@@ -408,10 +471,10 @@ function openRecurringSheet(id, preset) {
     (Number(d.times) > 0 ? ' Llevas <b>' + (Number(d.done) || 0) + ' de ' + Number(d.times) + '</b>.' : '') + '</div>';
   html += '<label class="check"><input type="checkbox" data-fk="auto"' + (d.auto ? ' checked' : '') + '><span>Registrarlo automáticamente cuando llegue la fecha</span></label>';
   html += '<label class="check"><input type="checkbox" data-fk="remind"' + (d.remind !== false ? ' checked' : '') + '><span>Recordármelo en «Próximos pagos»</span></label>';
-  if (d.kind !== 'ingreso') html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS</span></label>';
+  if (d.kind === 'gasto' || !d.kind) html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS</span></label>';
   html += '<div class="field"><label>Nota (opcional)</label><input class="input" data-fk="note" type="text" value="' + esc(d.note || '') + '" placeholder="Ej.: contrato hasta diciembre"></div>';
   html += '<div class="btn-row sheet-foot">' + (r ? '<button class="btn danger" data-act="deleteRec" data-id="' + r.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
-    '<button class="btn primary" data-act="saveRec" data-id="' + (r ? r.id : '') + '">' + (r ? 'Guardar' : (d.kind === 'ingreso' ? 'Crear ingreso fijo' : 'Crear gasto fijo')) + '</button></div>';
+    '<button class="btn primary" data-act="saveRec" data-id="' + (r ? r.id : '') + '">' + (r ? 'Guardar' : (d.kind === 'ingreso' ? 'Crear ingreso fijo' : (d.kind === 'transfer' ? 'Crear pago fijo' : 'Crear gasto fijo'))) + '</button></div>';
   if (r) html += '<div style="text-align:center;padding-bottom:4px"><button class="link-btn" data-act="runRec" data-id="' + r.id + '">Registrarlo ahora como ' + (d.kind === 'ingreso' ? 'ingreso' : 'gasto') + '</button></div>';
   openSheet(html);
   updRecEq();
@@ -439,22 +502,32 @@ function saveRecurringFromSheet(id) {
   const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
   const ck = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.checked : false; };
   const name = v('name').trim();
-  const amount = PFParsers.parseAmount(v('amount'));
+  const kindEl0 = sh.querySelector('.chip.on[data-group="rkind"]');
+  const kind0 = kindEl0 ? kindEl0.getAttribute('data-val') : 'gasto';
+  const amountRaw = PFParsers.parseAmount(v('amount'));
+  const autoAmount = kind0 === 'transfer' ? ck('recAuto') : false;
   if (!name) { toast('Escribe un nombre'); return; }
-  if (amount === null || !(amount > 0)) { toast('Escribe un monto mayor que cero'); return; }
+  if (!(kind0 === 'transfer' && autoAmount) && (amountRaw === null || !(amountRaw > 0))) { toast('Escribe un monto mayor que cero'); return; }
   const catEl = sh.querySelector('.chip.on[data-group="cat"]');
   const unitEl = sh.querySelector('.chip.on[data-group="runit"]');
   const kindEl = sh.querySelector('.chip.on[data-group="rkind"]');
   const kind = kindEl ? kindEl.getAttribute('data-val') : 'gasto';
   const rcurEl = sh.querySelector('.chip.on[data-group="rcur"]');
   const rcur = rcurEl ? rcurEl.getAttribute('data-val') : baseCur();
-  if (rcur !== baseCur() && !(fxRate(rcur) > 0)) { toast('Escribe el tipo de cambio de ' + curSym(rcur) + ' en Ajustes'); return; }
+  const isTr = kind === 'transfer';
+  if (!isTr && rcur !== baseCur() && !(fxRate(rcur) > 0)) { toast('Escribe el tipo de cambio de ' + curSym(rcur) + ' en Ajustes'); return; }
   const data = {
-    kind: kind, currency: rcur, name: name.slice(0, 60), amount: round2(amount), catId: kind === 'ingreso' ? null : (catEl ? catEl.getAttribute('data-val') : null),
-    accId: v('accId') || null, every: Math.max(1, Math.round(num(v('every')) || 1)), unit: unitEl ? unitEl.getAttribute('data-val') : 'mes',
+    kind: kind, currency: kind === 'ingreso' ? rcur : (isTr ? '' : rcur), name: name.slice(0, 60), amount: round2(amountRaw || 0), catId: (kind === 'ingreso' || isTr) ? null : (catEl ? catEl.getAttribute('data-val') : null),
+    accId: v('accId') || null, fromId: v('recFrom') || null, toId: v('recTo') || null, autoAmount: isTr ? ck('recAuto') : false,
+    every: Math.max(1, Math.round(num(v('every')) || 1)), unit: unitEl ? unitEl.getAttribute('data-val') : 'mes',
     next: v('next') || todayISO(), endDate: v('endDate') || '', times: Math.max(0, Math.round(num(v('times')) || 0)),
-    auto: ck('auto'), remind: ck('remind'), itbis: kind === 'ingreso' ? false : ck('itbis'), note: v('note').trim()
+    auto: ck('auto'), remind: ck('remind'), itbis: kind === 'gasto' ? ck('itbis') : false, note: v('note').trim()
   };
+  if (isTr) {
+    if (!data.fromId) { toast('Elige la cuenta de donde sale el dinero'); return; }
+    if (!data.toId) { toast('Elige la tarjeta que se paga'); return; }
+    if (!data.autoAmount && !(Number(data.amount) > 0)) { toast('Escribe el monto o marca «calcular solo»'); return; }
+  }
   S.recurring = Array.isArray(S.recurring) ? S.recurring : [];
   if (id) {
     const r = S.recurring.find(x => x.id === id);
@@ -493,6 +566,7 @@ function recKindChanged(kind) {
     unit: unitEl ? unitEl.getAttribute('data-val') : 'mes', next: v('next'), auto: ck('auto'),
     remind: ck('remind'), itbis: ck('itbis'), note: v('note'), catId: catEl ? catEl.getAttribute('data-val') : '',
     endDate: v('endDate'), times: v('times'), currency: (sh.querySelector('.chip.on[data-group="rcur"]') || { getAttribute: function () { return ''; } }).getAttribute('data-val') || '',
+    fromId: v('recFrom'), toId: v('recTo'), autoAmount: ck('recAuto'),
     done: (curId && (S.recurring || []).find(x => x.id === curId) || {}).done || 0
   });
 }
@@ -548,8 +622,9 @@ function deleteIncome(id) {
 
 function viewRecurrentes() {
   const list = (S.recurring || []).slice().sort((a, b) => (a.next < b.next ? -1 : 1));
-  const gastos = list.filter(r => r.kind !== 'ingreso' && !recEnded(r));
+  const gastos = list.filter(r => (r.kind || 'gasto') === 'gasto' && !recEnded(r));
   const fijos = list.filter(r => r.kind === 'ingreso' && !recEnded(r));
+  const pagos = list.filter(r => r.kind === 'transfer');
   const recBase = r => { const c = r.currency || baseCur(); return (Number(r.amount) || 0) * (c === baseCur() ? 1 : (fxRate(c) || 1)); };
   const monthEq = round2(gastos.reduce((a, r) => a + recMonthlyEq(recBase(r), r.every, r.unit), 0));
   const incEq = round2(fijos.reduce((a, r) => a + recMonthlyEq(recBase(r), r.every, r.unit), 0));
@@ -562,28 +637,37 @@ function viewRecurrentes() {
     html += '<div class="card" style="margin-top:4px"><div class="empty"><div class="e-ico">🔁</div>' +
       '<p>Registra lo que se repite cada mes: tus gastos fijos (alquiler, teléfono, Netflix) y tus ingresos (sueldo). Eliges cada cuánto y la app los registra sola o te avisa.</p>' +
       '<button class="btn primary sm" data-act="openRec" data-kind="gasto">＋ Agregar un gasto fijo</button>' +
-      '<button class="btn sm" style="margin-top:8px" data-act="openRec" data-kind="ingreso">＋ Agregar un ingreso (sueldo)</button></div></div>';
+      '<button class="btn sm" style="margin-top:8px" data-act="openRec" data-kind="ingreso">＋ Agregar un ingreso (sueldo)</button>' +
+      '<button class="btn sm" style="margin-top:8px" data-act="openRec" data-kind="transfer">＋ Pago fijo de tarjeta (sale de tu cuenta y paga la TC)</button></div></div>';
   } else {
     html += '<div class="card"><div class="small">Gastos fijos al mes (equivalente)</div>' +
       '<div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' + money(monthEq, 0) + '</div>' +
       (incEq > 0 ? '<div class="small" style="margin-top:4px">Ingresos fijos al mes: <b>' + money(incEq, 0) + '</b> · sobraría <b>' + money(incEq - monthEq, 0) + '</b></div>' : '') +
-      '<div class="small" style="margin-top:4px">' + gastos.length + ' gasto' + (gastos.length === 1 ? '' : 's') + ' fijo' + (gastos.length === 1 ? '' : 's') + (fijos.length ? ' · ' + fijos.length + ' ingreso' + (fijos.length === 1 ? '' : 's') + ' fijo' + (fijos.length === 1 ? '' : 's') : '') + ' · al año ' + money(monthEq * 12, 0) + '</div>' +
-      '<div class="btn-row" style="margin-top:10px"><button class="btn sm" data-act="openRec" data-kind="gasto">＋ Gasto fijo</button><button class="btn sm" data-act="openRec" data-kind="ingreso">＋ Ingreso fijo</button></div></div>';
+      '<div class="small" style="margin-top:4px">' + gastos.length + ' gasto' + (gastos.length === 1 ? '' : 's') + ' fijo' + (gastos.length === 1 ? '' : 's') + (fijos.length ? ' · ' + fijos.length + ' ingreso' + (fijos.length === 1 ? '' : 's') + ' fijo' + (fijos.length === 1 ? '' : 's') : '') + (pagos.length ? ' · ' + pagos.length + ' pago' + (pagos.length === 1 ? '' : 's') + ' de tarjeta' + (pagos.length === 1 ? '' : 's') : '') + ' · al año ' + money(monthEq * 12, 0) + '</div>' +
+      '<div class="btn-row" style="margin-top:10px"><button class="btn sm" data-act="openRec" data-kind="gasto">＋ Gasto fijo</button><button class="btn sm" data-act="openRec" data-kind="ingreso">＋ Ingreso fijo</button><button class="btn sm" data-act="openRec" data-kind="transfer">＋ Pago de tarjeta</button></div></div>';
     html += '<div class="rows" style="margin-top:12px">' + list.map(r => {
       const due = r.next <= today;
       const isInc = r.kind === 'ingreso';
+      const isTr = r.kind === 'transfer';
       const ended = recEnded(r);
       const flags = [];
       if (r.auto) flags.push('automático');
       if (r.remind !== false) flags.push('me avisa');
-      let sub = ended
-        ? 'terminado' + (Number(r.times) > 0 ? ' · ' + (Number(r.done) || 0) + ' de ' + Number(r.times) : '')
-        : recEveryLabel(r.every, r.unit) + ' · ' + (due ? 'toca registrarlo' : 'próximo ' + fmtDay(r.next)) +
-          (Number(r.times) > 0 ? ' · ' + (Number(r.done) || 0) + ' de ' + Number(r.times) : (r.endDate ? ' · hasta ' + fmtDay(r.endDate) : '')) +
-          (flags.length ? ' · ' + flags.join(' · ') : '');
-      return '<button class="row wrap" data-act="openRec" data-id="' + r.id + '"><span class="ricon">' + (isInc ? '💰' : catEmoji(r.catId)) + '</span>' +
+      let sub;
+      if (isTr) {
+        const fA = accById(r.fromId), tA = accById(r.toId);
+        sub = ended ? 'terminado' : 'Pago de tarjeta · ' + (fA ? fA.name : '—') + ' → ' + (tA ? tA.name : '—') + ' · ' + (r.autoAmount ? 'monto: saldo de la tarjeta' : 'monto fijo') + ' · ' + (due ? 'toca registrarlo' : 'próximo ' + fmtDay(r.next));
+      } else {
+        sub = ended
+          ? 'terminado' + (Number(r.times) > 0 ? ' · ' + (Number(r.done) || 0) + ' de ' + Number(r.times) : '')
+          : recEveryLabel(r.every, r.unit) + ' · ' + (due ? 'toca registrarlo' : 'próximo ' + fmtDay(r.next)) +
+            (Number(r.times) > 0 ? ' · ' + (Number(r.done) || 0) + ' de ' + Number(r.times) : (r.endDate ? ' · hasta ' + fmtDay(r.endDate) : '')) +
+            (flags.length ? ' · ' + flags.join(' · ') : '');
+      }
+      const amt = isTr ? (r.autoAmount ? 'saldo' : money(r.amount, 2, r.currency || baseCur())) : ((isInc ? '+' : '') + money(r.amount, 2, r.currency || baseCur()));
+      return '<button class="row wrap" data-act="openRec" data-id="' + r.id + '"><span class="ricon">' + (isTr ? '💳' : (isInc ? '💰' : catEmoji(r.catId))) + '</span>' +
         '<span class="rmain"><span class="rtitle">' + esc(r.name) + (isInc ? ' <span class="badge ok">ingreso</span>' : '') + (ended ? ' <span class="badge">terminado</span>' : '') + '</span><span class="rsub"' + (due && !ended ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(sub) + '</span></span>' +
-        '<span class="ramt"' + (ended ? ' style="opacity:.45"' : '') + '>' + (isInc ? '+' : '') + money(r.amount, 2, r.currency || baseCur()) + '</span></button>';
+        '<span class="ramt"' + (ended ? ' style="opacity:.45"' : '') + '>' + amt + '</span></button>';
     }).join('') + '</div>';
   }
   html += '<div class="section-title"><h2>Ingresos de ' + esc(MONTHS[Number(k.slice(5, 7)) - 1]) + '</h2><span class="small">' + money(incs.reduce((a, i) => a + (Number(i.amountBase) || Number(i.amount) || 0), 0), 0) + '</span></div>';
@@ -657,6 +741,11 @@ function dueItems(daysAhead) {
   });
   (S.recurring || []).forEach(r => {
     if (r.remind === false || recEnded(r)) return;
+    if (r.kind === 'transfer') {
+      const tA = accById(r.toId);
+      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: 'Pago de tarjeta · ' + (tA ? tA.name : '—') + (r.autoAmount ? ' · monto: saldo' : ''), date: r.next, amount: r.autoAmount ? (tA ? accBalance(tA) : 0) : (Number(r.amount) || 0) });
+      return;
+    }
     const esIngreso = r.kind === 'ingreso';
     const rc = r.currency || baseCur();
     out.push({ kind: 'fijo', icon: esIngreso ? '💰' : '🔁', title: r.name, sub: (esIngreso ? 'Ingreso fijo · ' : 'Gasto fijo · ') + recEveryLabel(r.every, r.unit), date: r.next, amount: (Number(r.amount) || 0) * (rc === baseCur() ? 1 : (fxRate(rc) || 1)) });
