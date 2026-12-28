@@ -27,9 +27,18 @@ function openExpenseSheet(id, defaults, override) {
   if (!d.accId || !payables.some(a => a.id === d.accId)) d.accId = (payables[0] || {}).id || '';
   const acc = accById(d.accId);
   const curList = accCurrencies(acc);
-  // cualquier gasto puede ir en RD$, US$ o €: la moneda de la cuenta va primero
-  const curChoices = ALL_CURS.slice().sort((a, b) => ((b === (curList[0] || baseCur())) ? 1 : 0) - ((a === (curList[0] || baseCur())) ? 1 : 0));
-  if (!d.currency || curChoices.indexOf(d.currency) < 0) d.currency = curList[0] || baseCur();
+  const isCard = !!(acc && acc.type === 'credito');
+  // En tarjetas, la moneda del gasto es la de la tarjeta (una TC en dólares se registra en US$, sin convertir).
+  // En cuentas en RD$ se puede elegir US$ o € y ahí sí se convierte con la tasa.
+  const curChoices = isCard
+    ? curList.slice()
+    : ALL_CURS.slice().sort((a, b) => ((b === baseCur()) ? 1 : 0) - ((a === baseCur()) ? 1 : 0));
+  if (!d.currency || curChoices.indexOf(d.currency) < 0) {
+    // por defecto: la moneda con la que se usó esa cuenta la última vez; si no, la primera de la cuenta
+    let lastCur = '', lastT = -1;
+    (S.expenses || []).forEach(x => { if (x.accId === d.accId && x.currency && (x.createdAt || 0) > lastT) { lastCur = x.currency; lastT = x.createdAt || 0; } });
+    d.currency = (lastCur && curChoices.indexOf(lastCur) >= 0) ? lastCur : (curList[0] || baseCur());
+  }
   const multiCur = curList.length > 1;
   const instCard = !!(acc && acc.installments);
   const isAP = d.method === 'applepay' && (!e || e.method === 'applepay');
@@ -57,9 +66,11 @@ function openExpenseSheet(id, defaults, override) {
   html += '<div class="field"><span class="flabel">Moneda del gasto</span><div class="chips" data-group="ecur">' +
     curChoices.map(c => '<button type="button" class="chip' + (c === d.currency ? ' on' : '') + '" data-act="chip" data-group="ecur" data-val="' + c + '">' + esc(CUR_LABEL[c] || c) + '</button>').join('') +
     '</div><div class="hint">' +
-    (multiCur
-      ? '«' + esc(acc ? acc.name : '') + '» tiene saldo en ' + curList.map(c => esc(curSym(c))).join(' y ') + '; cada moneda lleva su propio balance.'
-      : 'Si el gasto fue en dólares (o euros), elige esa moneda: se convierte a ' + esc(curSym(baseCur())) + ' con la tasa de Ajustes' + (fxRate('USD') > 0 ? ' (1 US$ = ' + money(fxRate('USD'), 2, baseCur()) + ')' : '') + '.') +
+    (isCard
+      ? (curChoices.length === 1
+        ? '«' + esc(acc ? acc.name : '') + '» es una tarjeta en ' + esc(curSym(curChoices[0])) + ': el gasto se registra en ' + esc(curSym(curChoices[0])) + ', sin convertir. Solo para los totales del mes (que están en ' + esc(curSym(baseCur())) + ') se usa la tasa del Banco Central.'
+        : '«' + esc(acc ? acc.name : '') + '» tiene saldo en ' + curList.map(c => esc(curSym(c))).join(' y ') + '; elige la moneda en que pagaste: cada moneda lleva su propio balance.')
+      : 'Si el gasto fue en dólares (o euros), elige esa moneda: se convierte a ' + esc(curSym(baseCur())) + ' con la tasa' + (fxRate('USD') > 0 ? ' (1 US$ = ' + money(fxRate('USD'), 2, baseCur()) + ')' : '') + '.') +
     (rateMissing.length ? '<br>⚠️ Falta la tasa de ' + rateMissing.map(c => esc(curSym(c))).join(', ') + ': ponla en Ajustes → Tipo de cambio.' : '') +
     '</div></div>';
 
@@ -149,7 +160,8 @@ function changeExpenseAccount(accId) {
   if (!cur) return;
   const acc = accById(accId);
   const list = accCurrencies(acc);
-  const currency = cur.currency || list[0] || baseCur();
+  const cardCurs = (acc && acc.type === 'credito') ? list : ALL_CURS;
+  const currency = (cur.currency && cardCurs.indexOf(cur.currency) >= 0) ? cur.currency : (list[0] || baseCur());
   const amt = PFParsers.parseAmount(cur.amount);
   openExpenseSheet(cur.id || null, null, {
     accId: accId, currency: currency,
