@@ -109,10 +109,12 @@ function showApplePayBanner(exp, warn) {
     '<div class="btn-row" style="margin-top:10px"><button class="btn sm" data-act="apEdit" data-id="' + exp.id + '">Cambiar categoría</button><button class="btn sm danger" data-act="apUndo" data-id="' + exp.id + '">Deshacer</button></div>' +
     '</div>';
   box.classList.add('show');
+  try { positionToast(); } catch (e) { }
 }
 function apDismiss() {
   const box = document.getElementById('apBanner');
   if (box) { box.classList.remove('show'); box.innerHTML = ''; }
+  try { positionToast(); } catch (e) { }
 }
 
 /* ---------- Respaldo ---------- */
@@ -233,6 +235,9 @@ document.addEventListener('click', function (ev) {
     case 'newApplePay': openApplePaySheet(); break;
     case 'openExpense': openExpenseSheet(el.getAttribute('data-id')); break;
     case 'saveExpense': saveExpenseFromSheet(el.getAttribute('data-id')); break;
+    case 'forceSaveExpense': confirmBudgetSave(); break;
+    case 'cancelPending': cancelPendingExpense(); break;
+    case 'budgetGo': budgetGo(); break;
     case 'saveExpenseAnother': saveExpenseFromSheet('', true); break;
     case 'deleteExpense': deleteExpense(el.getAttribute('data-id')); break;
     case 'toggleAllMonths': UI.allMonths = !UI.allMonths; render(); break;
@@ -467,6 +472,8 @@ function init() {
   try { if (typeof runRecurring === 'function') runRecurring(); } catch (e) { }
   render();
   handleDeepLink();
+  // aviso de presupuesto (80% / 100%) una sola vez por categoría y mes al abrir la app
+  setTimeout(function () { try { if (typeof budgetNotifyOnOpen === 'function') budgetNotifyOnOpen(); } catch (e) { } }, 700);
   // con el teclado abierto, subir el campo enfocado para que no lo tape (hojas en iPhone)
   window.addEventListener('focusin', function (ev) {
     const t = ev.target;

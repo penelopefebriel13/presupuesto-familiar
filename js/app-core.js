@@ -2,7 +2,7 @@
 'use strict';
 
 const LS_KEY = 'pf_v_1';
-const BUILD = 'pf-v12';   // versión publicada (debe coincidir con CACHE en sw.js)
+const BUILD = 'pf-v14';   // versión publicada (debe coincidir con CACHE en sw.js)
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.08a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>',
@@ -189,11 +189,22 @@ function toast(msg) {
   const el = document.getElementById('toast');
   if (!el) return;
   el.textContent = msg;
+  positionToast();
   el.classList.add('show');
   clearTimeout(_toastT);
   _toastT = setTimeout(() => el.classList.remove('show'), 2400);
 }
+/* el toast va encima del aviso flotante cuando hay aviso, para no tapar sus botones */
+function positionToast() {
+  const el = document.getElementById('toast');
+  const b = document.getElementById('apBanner');
+  if (!el) return;
+  const bh = (b && b.classList.contains('show')) ? b.getBoundingClientRect().height : 0;
+  el.style.bottom = bh ? 'calc(var(--tabbar-h) + env(safe-area-inset-bottom) + ' + Math.round(bh + 24) + 'px)' : '';
+}
 function openSheet(inner) {
+  const ban = document.getElementById('apBanner');
+  if (ban && ban.classList.contains('show')) { ban.classList.remove('show'); ban.innerHTML = ''; }
   const root = document.getElementById('sheetRoot');
   const prev = root.querySelector('.sheet');
   const keep = !!prev;                       // reabrir la misma hoja (cambio de chips): sin animación ni salto
@@ -428,6 +439,9 @@ function viewInicio() {
 
   // próximos pagos (recordatorios de vencimientos)
   if (typeof upcomingCard === 'function') html += upcomingCard();
+
+  // avisos de presupuesto por categoría (80% y excedidas)
+  if (typeof budgetAlertsCard === 'function') html += budgetAlertsCard();
 
   // por categoría
   html += '<div class="section-title"><h2>Por categoría</h2><button class="link-btn" data-act="go" data-view="categorias">Editar</button></div>';

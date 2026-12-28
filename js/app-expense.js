@@ -190,30 +190,77 @@ function readExpenseForm() {
   };
 }
 
-function saveExpenseFromSheet(id, another) {
-  const data = readExpenseForm();
-  if (!data) return;
+let PENDING_EXP = null;
+
+/* guarda de verdad el gasto (lo llaman saveExpenseFromSheet y el aviso de presupuesto) */
+function persistExpense(id, data, another) {
   const payAP = data.payAP;
-  delete data.payAP;
+  const copy = Object.assign({}, data);
+  delete copy.payAP;
+  let saved = null;
   if (id) {
     const e = S.expenses.find(x => x.id === id);
-    if (!e) return;
+    if (!e) return null;
     const method = payAP ? 'applepay' : (e.method === 'importado' ? 'importado' : 'manual');
-    Object.assign(e, data, { method: method });
+    Object.assign(e, copy, { method: method });
+    saved = e;
   } else {
-    S.expenses.push(Object.assign({ id: uid(), createdAt: Date.now() }, data, { method: payAP ? 'applepay' : 'manual' }));
+    saved = Object.assign({ id: uid(), createdAt: Date.now() }, copy, { method: payAP ? 'applepay' : 'manual' });
+    S.expenses.push(saved);
   }
-  if (payAP && data.accId) S.settings.apLastCardId = data.accId;
+  if (payAP && copy.accId) S.settings.apLastCardId = copy.accId;
   saveState();
-  UI.month = monthKey(data.date);
+  UI.month = monthKey(copy.date);
   if (another) {
-    openExpenseSheet(null, { date: data.date, catId: data.catId, accId: data.accId, method: 'manual', currency: data.currency });
+    openExpenseSheet(null, { date: copy.date, catId: copy.catId, accId: copy.accId, method: 'manual', currency: copy.currency });
     toast('Guardado. Registra el siguiente.');
   } else {
     closeSheet();
     render();
     toast(id ? 'Gasto actualizado' : 'Gasto guardado');
   }
+  // aviso de presupuesto de la categoría (80% o excedida)
+  try {
+    const st = budgetStatusForCat(copy.catId, monthKey(copy.date));
+    if (st && st.budget > 0 && st.ratio >= 0.8) { showBudgetBanner(st); markBudgetNotified(st); }
+  } catch (e) { }
+  return saved;
+}
+
+/* aviso antes de guardar: la categoría ya consumió el 100% o este gasto la pasa del tope */
+function openBudgetWarningSheet(w) {
+  const pctPrev = Math.round(w.ratioPrev * 100);
+  const pctNext = Math.round(w.ratioNext * 100);
+  let html = sheetHead('⚠️ Presupuesto de ' + w.cat.name, 'Puedes registrarlo igual');
+  html += '<div class="card tight" style="background:var(--warn-soft);border-color:transparent;color:var(--warn)">' +
+    '<b>' + (w.alreadyFull ? 'Ya consumiste el 100% del presupuesto de ' + esc(w.cat.name) + ' este mes.' : 'Este gasto te pasa del presupuesto de ' + esc(w.cat.name) + '.') + '</b>' +
+    '<div class="small" style="color:inherit;margin-top:4px">Presupuesto ' + money(w.budget, 0) + ' · gastado ' + money(w.prev, 0) + ' (' + pctPrev + '%) → con este gasto ' + money(w.next, 0) + ' (' + pctNext + '%).</div></div>';
+  html += '<p class="small" style="margin:10px 2px 0">Si lo registras, la categoría seguirá marcada en rojo en Inicio y en Categorías hasta que ajustes el tope o cambie el mes.</p>';
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="cancelPending">Cancelar</button>' +
+    '<button class="btn primary" data-act="forceSaveExpense">Registrar de todos modos</button></div>';
+  openSheet(html);
+}
+
+function confirmBudgetSave() {
+  if (!PENDING_EXP) return;
+  const p = PENDING_EXP;
+  PENDING_EXP = null;
+  persistExpense(p.id, p.data, p.another);
+}
+function cancelPendingExpense() {
+  PENDING_EXP = null;
+  closeSheet();
+}
+
+function saveExpenseFromSheet(id, another, force) {
+  const data = readExpenseForm();
+  if (!data) return;
+  if (!force) {
+    let w = null;
+    try { w = budgetWarningFor(data, id || null); } catch (e) { w = null; }
+    if (w) { PENDING_EXP = { id: id || null, another: !!another, data: data }; openBudgetWarningSheet(w); return; }
+  }
+  persistExpense(id || null, data, !!another);
 }
 
 function deleteExpense(id) {

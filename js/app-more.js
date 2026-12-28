@@ -549,6 +549,101 @@ function viewVencimientos() {
   return html;
 }
 
+let _budgetNoticeShown = null;
+function showBudgetBanner(st) {
+  const box = document.getElementById('apBanner');
+  if (!box) return;
+  const full = st.ratio >= 1;
+  const pctTxt = Math.round(st.ratio * 100) + '%';
+  const left = round2(st.spent - st.budget);
+  box.innerHTML = '<div class="apb">' +
+    '<div class="apb-head"><b>' + (full ? '🔴 Presupuesto excedido' : '⚠️ Presupuesto al ' + pctTxt) + '</b><button class="x" data-act="apDismiss" aria-label="Cerrar">✕</button></div>' +
+    '<div class="apb-amt">' + money(st.spent, 0) + ' <span class="small" style="font-weight:600">de ' + money(st.budget, 0) + '</span></div>' +
+    '<div class="rtitle" style="white-space:normal">' + st.cat.emoji + ' ' + esc(st.cat.name) + '</div>' +
+    '<div class="rsub">' + (full ? 'Excedido por ' + money(left, 0) + ' · ' + pctTxt + ' usado' : 'Te quedan ' + money(st.budget - st.spent, 0) + ' · ' + pctTxt + ' usado') + '</div>' +
+    '<div class="btn-row" style="margin-top:10px"><button class="btn sm" data-act="budgetGo">Ver categorías</button><button class="btn sm" data-act="apDismiss">Entendido</button></div>' +
+    '</div>';
+  box.classList.add('show');
+  try { positionToast(); } catch (e) { }
+}
+function budgetGo() {
+  apDismiss();
+  go('categorias');
+}
+function markBudgetNotified(st) {
+  const level = st.ratio >= 1 ? 100 : 80;
+  S.settings.budgetNotified = S.settings.budgetNotified || {};
+  const key = st.cat.id + '|' + st.ym;
+  if ((Number(S.settings.budgetNotified[key]) || 0) < level) { S.settings.budgetNotified[key] = level; saveState(); }
+}
+/* al abrir la app: avisar una sola vez por categoría y mes si llegó al 80% o al 100% */
+function budgetNotifyOnOpen() {
+  const k = monthKey(todayISO());
+  const list = budgetAlerts(k);
+  if (!list.length) return;
+  S.settings.budgetNotified = S.settings.budgetNotified || {};
+  let show = null;
+  list.forEach(x => {
+    const level = x.ratio >= 1 ? 100 : 80;
+    const key = x.cat.id + '|' + k;
+    const prev = Number(S.settings.budgetNotified[key]) || 0;
+    if (level > prev) { S.settings.budgetNotified[key] = level; if (!show) show = x; }
+  });
+  if (!show) return;
+  saveState();
+  showBudgetBanner(show);
+}
+
+/* tarjeta de Inicio: categorías al 80% o excedidas */
+function budgetAlertsCard() {
+  const list = budgetAlerts();
+  if (!list.length) return '';
+  let html = '<div class="section-title"><h2>Avisos de presupuesto</h2><button class="link-btn" data-act="go" data-view="categorias">Ver</button></div><div class="rows">';
+  list.slice(0, 3).forEach(x => {
+    const full = x.ratio >= 1;
+    html += '<div class="row"><span class="ricon">' + (full ? '🔴' : '⚠️') + '</span>' +
+      '<span class="rmain"><span class="rtitle">' + esc(x.cat.emoji + ' ' + x.cat.name) + '</span>' +
+      '<span class="rsub"' + (full ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + Math.round(x.ratio * 100) + '% usado · ' + money(x.spent, 0) + ' de ' + money(x.budget, 0) + (full ? ' · excedida' : '') + '</span>' +
+      '<span class="bar dark' + (full ? ' over' : '') + '" style="margin-top:6px"><i style="width:' + Math.min(100, x.ratio * 100).toFixed(1) + '%"></i></span></span>' +
+      '<span class="ramt">' + Math.round(x.ratio * 100) + '%</span></div>';
+  });
+  if (list.length > 3) html += '<div class="row"><span class="ricon">…</span><span class="rmain"><span class="rsub">Y ' + (list.length - 3) + ' categoría' + (list.length - 3 === 1 ? '' : 's') + ' más al 80% o más</span></span></div>';
+  html += '</div>';
+  return html;
+}
+
+/* ============================================================
+   5. PRESUPUESTO POR CATEGORÍA: avisos al 80% y al 100%
+   ============================================================ */
+function budgetStatusForCat(catId, ym) {
+  const cat = catById(catId);
+  if (!cat) return null;
+  const b = Number(cat.budget) || 0;
+  const k = ym || monthKey(todayISO());
+  const spent = round2(S.expenses.filter(e => (e.date || '').slice(0, 7) === k && e.catId === catId).reduce((a, e) => a + amtBase(e), 0));
+  return { cat: cat, ym: k, budget: b, spent: spent, ratio: b > 0 ? spent / b : 0, over: b > 0 && spent > b };
+}
+function budgetAlerts(ym) {
+  const k = ym || monthKey(todayISO());
+  return S.categories.map(c => budgetStatusForCat(c.id, k))
+    .filter(x => x && x.budget > 0 && x.ratio >= 0.8)
+    .sort((a, b) => b.ratio - a.ratio);
+}
+/* antes de guardar: ¿la categoría ya está al 100% o este gasto la pasa del tope? */
+function budgetWarningFor(data, excludeId) {
+  if (!data || !data.catId) return null;
+  const cat = catById(data.catId);
+  const b = Number(cat && cat.budget) || 0;
+  if (!(b > 0)) return null;
+  const ym = String(data.date || todayISO()).slice(0, 7);
+  const prev = round2(S.expenses.filter(e => e.id !== excludeId && (e.date || '').slice(0, 7) === ym && e.catId === data.catId).reduce((a, e) => a + amtBase(e), 0));
+  const adding = Number(data.amountBase) || Number(data.amount) || 0;
+  const next = round2(prev + adding);
+  const alreadyFull = prev >= b;
+  if (!alreadyFull && next <= b) return null;
+  return { cat: cat, ym: ym, budget: b, prev: prev, next: next, alreadyFull: alreadyFull, ratioPrev: prev / b, ratioNext: next / b };
+}
+
 function icsEsc(s) { return String(s === null || s === undefined ? '' : s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
 function icsDay(iso) { return String(iso).replace(/-/g, ''); }
 function exportDueIcs() {
