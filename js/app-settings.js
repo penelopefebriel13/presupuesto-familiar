@@ -421,6 +421,14 @@ function handleDeepLink() {
 function init() {
   render();
   handleDeepLink();
+  // con el teclado abierto, subir el campo enfocado para que no lo tape (hojas en iPhone)
+  window.addEventListener('focusin', function (ev) {
+    const t = ev.target;
+    if (!t || !t.closest || !t.closest('#sheetRoot .sheet')) return;
+    setTimeout(function () {
+      try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { }
+    }, 320);
+  });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     try { navigator.serviceWorker.register('sw.js').catch(function () { }); } catch (e) { }
   }

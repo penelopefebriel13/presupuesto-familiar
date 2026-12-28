@@ -182,10 +182,57 @@ function openSheet(inner) {
   const sh = root.querySelector('.sheet');
   if (sh) sh.scrollTop = keep ? prevTop : 0;
 }
-function closeSheet() {
-  document.getElementById('sheetRoot').innerHTML = '';
+function closeSheet(anim) {
+  const root = document.getElementById('sheetRoot');
+  const bd = root.querySelector('.sheet-backdrop');
+  try { const ae = document.activeElement; if (ae && ae.blur && ae.closest && ae.closest('#sheetRoot')) ae.blur(); } catch (e) { }
+  if (anim && bd && !bd.classList.contains('closing')) {
+    bd.classList.add('closing');
+    setTimeout(function () {
+      if (bd.parentNode) bd.parentNode.removeChild(bd);
+      if (!root.querySelector('.sheet')) document.body.style.overflow = '';
+    }, 170);
+    return;
+  }
+  root.innerHTML = '';
   document.body.style.overflow = '';
 }
+
+/* deslizar la hoja hacia abajo desde el asa o la cabecera para cerrarla (gesto de iOS) */
+(function initSheetSwipe() {
+  let sy = 0, dy = 0, active = false, sheet = null, t0 = 0;
+  document.addEventListener('pointerdown', function (ev) {
+    if (ev.isPrimary === false) return;
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('button, input, select, textarea, a')) return;
+    if (!t.closest('#sheetRoot .sheet-head, #sheetRoot .grabber, #sheetRoot .sheet')) return;
+    const sh = t.closest('#sheetRoot .sheet');
+    if (!sh || sh.scrollTop > 0) return;
+    active = true; sheet = sh; sy = ev.clientY; dy = 0; t0 = Date.now();
+    sh.classList.add('dragging');
+    try { sh.setPointerCapture(ev.pointerId); } catch (e) { }
+  }, { passive: true });
+  document.addEventListener('pointermove', function (ev) {
+    if (!active || !sheet) return;
+    dy = Math.max(0, ev.clientY - sy);
+    if (dy > 0) sheet.style.transform = 'translateY(' + dy + 'px)';
+  }, { passive: true });
+  function end() {
+    if (!active) return;
+    active = false;
+    const fast = (Date.now() - t0) < 280 && dy > 40;
+    const close = dy > 110 || fast;
+    if (sheet) {
+      sheet.classList.remove('dragging');
+      sheet.style.transform = close ? '' : '';
+    }
+    sheet = null; dy = 0;
+    if (close) closeSheet(true);
+  }
+  document.addEventListener('pointerup', end, { passive: true });
+  document.addEventListener('pointercancel', end, { passive: true });
+})();
 function sheetHead(title, sub) {
   return '<div class="grabber"></div><div class="sheet-head"><div><h2>' + esc(title) + '</h2>' + (sub ? '<div class="small">' + esc(sub) + '</div>' : '') + '</div><button class="x" data-act="closeSheet" aria-label="Cerrar">✕</button></div>';
 }

@@ -88,7 +88,7 @@ function openExpenseSheet(id, defaults, override) {
   html += '<div class="field"><label>Nota (opcional)</label><textarea class="input" data-fk="note" rows="2" placeholder="Detalle, número de recibo…">' + esc(d.note || '') + '</textarea></div>';
 
   html += '<div class="btn-row sheet-foot">' +
-    (e ? '<button class="btn danger" data-act="deleteExpense" data-id="' + e.id + '">Eliminar</button>' : '') +
+    (e ? '<button class="btn danger" data-act="deleteExpense" data-id="' + e.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
     '<button class="btn primary" data-act="saveExpense" data-id="' + (e ? e.id : '') + '">' + (e ? 'Guardar cambios' : 'Guardar gasto') + '</button></div>';
   if (!e) html += '<div style="text-align:center;padding-bottom:4px"><button class="link-btn" data-act="saveExpenseAnother">Guardar y registrar otro</button></div>';
 
@@ -350,7 +350,7 @@ function openCatSheet(id) {
     '<div class="chips" style="max-height:86px;overflow-y:auto">' + EMOJIS.map(x => '<button type="button" class="chip" data-act="pickEmoji" data-val="' + x + '" style="padding:6px 9px">' + x + '</button>').join('') + '</div></div></div>';
   html += '<div class="field"><label>Presupuesto mensual (' + esc(curSymbol()) + ')</label><input class="input" data-fk="budget" type="text" inputmode="decimal" value="' + esc(d.budget === null || d.budget === undefined ? '' : String(d.budget)) + '" placeholder="Déjalo vacío si no quieres tope"></div>';
   html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>En esta categoría los precios normalmente incluyen ITBIS</span></label>';
-  html += '<div class="btn-row sheet-foot">' + (c ? '<button class="btn danger" data-act="deleteCat" data-id="' + c.id + '">Eliminar</button>' : '') +
+  html += '<div class="btn-row sheet-foot">' + (c ? '<button class="btn danger" data-act="deleteCat" data-id="' + c.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
     '<button class="btn primary" data-act="saveCat" data-id="' + (c ? c.id : '') + '">' + (c ? 'Guardar' : 'Crear categoría') + '</button></div>';
   openSheet(html);
 }

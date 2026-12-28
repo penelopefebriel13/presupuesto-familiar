@@ -288,7 +288,7 @@ function openAccSheet(id, prefill) {
     html += '<div class="hint">La ganancia se calcula como valor actual − monto invertido.</div>';
   }
 
-  html += '<div class="btn-row sheet-foot">' + (a ? '<button class="btn danger" data-act="deleteAcc" data-id="' + a.id + '">Eliminar</button>' : '') +
+  html += '<div class="btn-row sheet-foot">' + (a ? '<button class="btn danger" data-act="deleteAcc" data-id="' + a.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
     '<button class="btn primary" data-act="saveAcc" data-id="' + (a ? a.id : '') + '">' + (a ? 'Guardar' : 'Agregar') + '</button></div>';
   openSheet(html);
 }
