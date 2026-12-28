@@ -261,6 +261,7 @@ async function syncSync(manual) {
     const merged = remote ? mergeStates(S, remote) : Object.assign(JSON.parse(JSON.stringify(S)), { updatedAt: Date.now() });
     const mergedSig = payloadSig(merged);
     const gained = mergedSig !== payloadSig(S);        // la nube aportó algo que este equipo no tenía
+    if (gained && !manual && sheetBusy()) return false; // hay una hoja abierta: se aplica en el próximo ciclo
     if (gained) applyRemoteState(merged);               // guarda y redibuja
     const needPush = !remote || mergedSig !== payloadSig(remote);
     if (needPush) {
@@ -320,16 +321,68 @@ async function syncPull(manual) { return syncSync(!!manual); }
 /* al abrir la app: bajar si hay algo más nuevo */
 function syncOnOpen() {
   if (!syncReady() || syncCfg().auto === false) return;
-  setTimeout(function () { syncPull(false); }, 1500);
+  setTimeout(function () { syncPull(false); }, 600);
+  startSyncPoll();
 }
 
-/* subida automática (rebote de 3 s) */
+/* subida automática (rebote corto: 400 ms) */
 let _pushTimer = null;
 function scheduleSyncPush() {
   if (_applying || window.__pfNoTouch) return;
   if (!syncReady() || syncCfg().auto === false) return;
   clearTimeout(_pushTimer);
-  _pushTimer = setTimeout(function () { syncPush(true); }, 3000);
+  _pushTimer = setTimeout(function () { syncPush(true); }, 400);
+}
+
+/* ---------- revisión continua: cada 2,5 s se pregunta a GitHub si cambió (304 = gratis) ---------- */
+let _pollTimer = null, _polling = false;
+function sheetBusy() {
+  try {
+    if (document.querySelector('#sheetRoot .sheet')) return true;
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return true;
+  } catch (e) { }
+  return false;
+}
+function syncLiveText() {
+  const el = document.getElementById('syncLive');
+  if (!el) return;
+  const cfg = syncCfg();
+  const t = cfg.lastCheck ? new Date(cfg.lastCheck) : null;
+  el.textContent = 'Revisando la nube cada 1-2 segundos mientras la app está abierta' + (t ? ' · última revisión ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ':' + String(t.getSeconds()).padStart(2, '0') : '');
+}
+async function syncPollTick() {
+  if (!syncReady() || syncCfg().auto === false) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (_polling || _applying) return;
+  _polling = true;
+  try {
+    const cfg = syncCfg();
+    const headers = { Authorization: 'Bearer ' + syncTok(), Accept: 'application/vnd.github+json' };
+    if (cfg.sha) headers['If-None-Match'] = '"' + cfg.sha + '"';
+    const r = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo + '/contents/' + cfg.path + '?ref=main', { headers: headers, cache: 'no-store' });
+    cfg.lastCheck = Date.now();
+    if (r.status === 304 || r.status === 404 || !r.ok) { syncLiveText(); return; }
+    const j = await r.json();
+    if (j && j.sha && j.sha !== cfg.sha) {
+      if (sheetBusy()) { syncLiveText(); return; }     // hay una hoja abierta: se intenta en el próximo ciclo
+      await syncSync(false);
+    } else if (j && j.sha) {
+      cfg.sha = j.sha;
+      syncSaveMeta();
+    }
+    syncLiveText();
+  } catch (e) { }
+  finally { _polling = false; }
+}
+function startSyncPoll() {
+  if (_pollTimer) clearInterval(_pollTimer);
+  _pollTimer = setInterval(syncPollTick, 1500);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(syncPollTick, 250); });
+    window.addEventListener('online', function () { setTimeout(syncPollTick, 400); });
+  }
+  setTimeout(syncPollTick, 400);
 }
 
 /* ---------- conectar ---------- */
@@ -341,7 +394,7 @@ async function syncConnect() {
     const r = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo, { headers: { Authorization: 'Bearer ' + syncTok(), Accept: 'application/vnd.github+json' }, cache: 'no-store' });
     if (!r.ok) { toast('No se pudo conectar: ' + await ghErr(r)); return; }
     const ok = await syncSync(false);
-    if (ok) { render(); toast('Conectado ☁️ · ' + S.expenses.length + ' gasto' + (S.expenses.length === 1 ? '' : 's') + ' en este equipo'); }
+    if (ok) { render(); syncLiveText(); startSyncPoll(); toast('Conectado ☁️ · ' + S.expenses.length + ' gasto' + (S.expenses.length === 1 ? '' : 's') + ' en este equipo'); }
   } catch (e) {
     toast('No se pudo conectar: ' + e.message);
   }
@@ -422,7 +475,8 @@ function viewSincronizar() {
     html += '<div class="card" style="margin-top:12px;border-color:var(--accent)"><b>Estado</b>' +
       '<div class="small" style="margin-top:6px">Conectado a <b>' + esc(cfg.owner + '/' + cfg.repo) + '</b>' + (cfg.last ? ' · última subida: ' + whenStr(cfg.last) : '') + '</div>' +
       '<div class="btn-row"><button class="btn primary sm" data-act="syncNow">Sincronizar ahora</button></div>' +
-      '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="syncAuto"' + (cfg.auto === false ? '' : ' checked') + '><span>Subir y bajar automáticamente</span></label>' +
+      '<div class="small" id="syncLive" style="margin-top:4px"></div>' +
+      '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="syncAuto"' + (cfg.auto === false ? '' : ' checked') + '><span>Sincronizar automáticamente (cada 1-2 s con la app abierta)</span></label>' +
       '<div class="btn-row"><button class="btn danger sm" data-act="syncDisconnect">Desconectar este equipo</button></div></div>';
   }
 
