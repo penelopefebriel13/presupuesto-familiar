@@ -26,7 +26,11 @@ function viewAjustes() {
     '<div class="split"></div><div class="flabel">Tasas de cambio (cuántos ' + esc(curSymbol()) + ' vale 1 unidad)</div>' +
     '<div class="row2"><div><div class="flabel">1 US$ =</div><input class="input" data-fk="fxUSD" type="text" inputmode="decimal" value="' + esc(String((S.settings.fx || {}).USD || '')) + '"></div>' +
     '<div><div class="flabel">1 € =</div><input class="input" data-fk="fxEUR" type="text" inputmode="decimal" value="' + esc(String((S.settings.fx || {}).EUR || '')) + '"></div></div>' +
-    '<div class="hint">Se usan para los balances de tarjetas en dólares o euros y para convertir al patrimonio los gastos hechos en otra moneda.</div></div>';
+    '<div class="hint">Se usan para los balances de tarjetas en dólares o euros y para convertir al patrimonio los gastos hechos en otra moneda.</div>' +
+    '<div class="hint" id="fxInfo" style="margin-top:6px">' + esc(fxInfoLine()) + '</div>' +
+    '<label class="check" style="margin-top:6px"><input type="checkbox" data-fk="fxAuto"' + (S.settings.fxAuto === false ? '' : ' checked') + '><span>Actualizar cada día la tasa del Banco Central (BCRD)</span></label>' +
+    '<div class="btn-row"><button class="btn sm" data-act="fxRefresh">Traer la tasa del Banco Central ahora</button></div>' +
+    '<div class="hint">La tasa es la de referencia del Banco Central de la República Dominicana (promedio compra/venta publicado cada día hábil). Si no hay internet, se queda la última que tengas.</div></div>';
 
   html += '<div class="card" style="margin-top:12px"><b>Instalar en el iPhone</b>' +
     '<ol class="steps"><li>Abra esta dirección en <b>Safari</b>.</li><li>Toca <b>Compartir</b> (el cuadro con la flecha hacia arriba) y luego <b>Agregar a pantalla de inicio</b>.</li><li>Ábrela desde el ícono: se ve como una app y funciona sin internet.</li></ol>' +
@@ -198,6 +202,54 @@ function viewRespaldo() {
   return html;
 }
 
+/* ---------- tasa de cambio oficial (Banco Central, BCRD) ---------- */
+const BCRD_RATE_API = 'https://api.frankfurter.dev/v2/providers/bcrd/rate/';
+async function bcrdRate(cur) {
+  const r = await fetch(BCRD_RATE_API + String(cur).toLowerCase() + '/' + String(baseCur()).toLowerCase(), { cache: 'no-store' });
+  if (!r.ok) return null;
+  const j = await r.json();
+  return (j && Number(j.rate) > 0) ? { rate: Math.round(Number(j.rate) * 10000) / 10000, date: j.date || '' } : null;
+}
+function fxInfoLine() {
+  const inf = S.settings.fxInfo || {};
+  const parts = ['USD', 'EUR'].map(c => {
+    const i = inf[c], r = (S.settings.fx || {})[c];
+    if (!r) return null;
+    return '1 ' + curSym(c) + ' = ' + money(r, 4, baseCur()) + (i && i.date ? ' · Banco Central ' + fmtDay(i.date, true) : '');
+  }).filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Sin tasa todavía: escríbela o tráela del Banco Central.';
+}
+async function refreshFxRates(force) {
+  if (baseCur() !== 'DOP') { if (force) toast('La tasa del Banco Central es contra el peso dominicano: pon la moneda base en DOP'); return; }
+  if (force) toast('Buscando la tasa del Banco Central…');
+  let ok = 0;
+  for (const c of ['USD', 'EUR']) {
+    try {
+      const res = await bcrdRate(c);
+      if (res) {
+        S.settings.fx = S.settings.fx || {};
+        S.settings.fx[c] = res.rate;
+        S.settings.fxInfo = S.settings.fxInfo || {};
+        S.settings.fxInfo[c] = { date: res.date, at: new Date().toISOString() };
+        ok++;
+      }
+    } catch (e) { }
+  }
+  if (ok) {
+    S.settings.fxCheckedDate = todayISO();
+    _fmtCache = {};
+    saveState();
+    render();
+    if (force) toast('Tasa actualizada: ' + fxInfoLine());
+  } else if (force) toast('No se pudo consultar el Banco Central; revisa la conexión');
+}
+function autoFxOnOpen() {
+  if (S.settings.fxAuto === false) return;
+  if (baseCur() !== 'DOP') return;
+  if (S.settings.fxCheckedDate === todayISO()) return;
+  setTimeout(function () { refreshFxRates(false); }, 1500);
+}
+
 /* ---------- portapapeles ---------- */
 function copyText(txt) {
   const fallback = function () {
@@ -223,6 +275,7 @@ document.addEventListener('click', function (ev) {
   switch (act) {
     case 'tab': case 'go': go(el.getAttribute('data-view')); break;
     case 'forceUpdate': hardUpdate(); break;
+    case 'fxRefresh': refreshFxRates(true); break;
     case 'openTransfer': openTransferSheet(); break;
     case 'saveTransfer': saveTransferFromSheet(); break;
     case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
@@ -393,6 +446,7 @@ document.addEventListener('change', function (ev) {
     return;
   }
   if (fk === 'currency') { S.settings.currency = t.value; _fmtCache = {}; saveState(); render(); return; }
+  if (fk === 'fxAuto') { S.settings.fxAuto = !!t.checked; saveState(); return; }
   if (fk === 'fxUSD' || fk === 'fxEUR') {
     const cur = fk === 'fxUSD' ? 'USD' : 'EUR';
     const v = num(t.value);
@@ -505,6 +559,7 @@ function hardUpdate() {
 
 function init() {
   try { if (typeof runRecurring === 'function') runRecurring(); } catch (e) { }
+  try { if (typeof autoFxOnOpen === 'function') autoFxOnOpen(); } catch (e) { }
   render();
   handleDeepLink();
   // aviso de presupuesto (80% / 100%) una sola vez por categoría y mes al abrir la app
