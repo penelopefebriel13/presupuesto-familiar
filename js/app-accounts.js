@@ -143,6 +143,7 @@ function accSub(a) {
     if (a.installments) p.push('a\u00a0plazos');
   } else if (a.type === 'prestamo') {
     if (a.bank) p.push(a.bank);
+    if (a.acctNo) p.push('N°\u00a0' + a.acctNo);
     if (a.dueDay) p.push('pago\u00a0' + a.dueDay);
   } else if (a.type === 'inversion') {
     if (a.bank) p.push(a.bank);
@@ -151,7 +152,8 @@ function accSub(a) {
     if (a.maturity) p.push('vence ' + fmtDay(a.maturity, true));
   } else if (a.type === 'corriente' || a.type === 'ahorro' || a.type === 'debito') {
     if (a.bank) p.push(a.bank);
-    if (a.last4) p.push('•••• ' + a.last4);
+    if (a.acctNo) p.push('cta\u00a0' + a.acctNo);
+    else if (a.last4) p.push('•••• ' + a.last4);
   }
   return p.join(' · ');
 }
@@ -265,17 +267,18 @@ function openAccSheet(id, prefill) {
     html += '<label class="check"><input type="checkbox" data-fk="installments"' + (d.installments ? ' checked' : '') + '><span>Se puede usar a plazos (cuotas)</span></label>';
     html += '<div class="field" style="margin-top:8px">' + money2('Interés a plazos (% anual, si aplica)', 'instRate', '0 = sin interés', d.instRate) + '</div>';
   } else if (type === 'corriente' || type === 'ahorro' || type === 'debito') {
-    html += '<div class="row2" style="margin-top:14px">' + text2('Banco', 'bank', 'Popular, Banreservas…', d.bank) + text2('Últimos 4 de la cuenta', 'last4', '1234', d.last4) + '</div>';
-    html += '<div class="row2">' + money2('Balance a la fecha (' + esc(baseCur()) + ')', 'balance', '0', d.balance) + '<div></div></div>';
+    html += '<div class="row2" style="margin-top:14px">' + text2('Banco', 'bank', 'Popular, Banreservas…', d.bank) + money2('Balance a la fecha (' + esc(baseCur()) + ')', 'balance', '0', d.balance) + '</div>';
+    html += '<div class="field">' + text2('Número de cuenta (completo)', 'acctNo', 'Ej.: 8123456789', d.acctNo) + '</div>';
   } else if (type === 'efectivo') {
     html += '<div class="row2" style="margin-top:14px">' + money2('Balance a la fecha', 'balance', '0', d.balance) + '<div></div></div>';
   } else if (type === 'prestamo') {
+    html += '<div class="field">' + text2('Número de préstamo o cuenta (completo)', 'acctNo', 'Ej.: 001-2345678-9', d.acctNo) + '</div>';
     if (linked) {
-      html += '<div class="row2" style="margin-top:14px">' + text2('Banco o acreedor', 'bank', 'BHD, Popular…', d.bank) + text2('Fecha de pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
+      html += '<div class="row2" style="margin-top:2px">' + text2('Banco o acreedor', 'bank', 'BHD, Popular…', d.bank) + text2('Fecha de pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
       html += '<div class="help">Balance a la fecha: <b>' + money(accBalance(a)) + '</b> (lo calcula la tabla de amortización). Tasa ' + (Number(linked.annualRate) || 0) + '% anual · ' + linked.months + ' meses.</div>' +
         '<div class="btn-row"><button class="btn sm block" data-act="openLoanGo" data-id="' + linked.id + '">Ver tabla de amortización</button></div>';
     } else {
-      html += '<div class="row2" style="margin-top:14px">' + text2('Banco o acreedor', 'bank', 'BHD, Popular…', d.bank) + text2('Fecha de pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
+      html += '<div class="row2" style="margin-top:2px">' + text2('Banco o acreedor', 'bank', 'BHD, Popular…', d.bank) + text2('Fecha de pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
       html += '<div class="row2">' + money2('Balance a la fecha (saldo pendiente)', 'balance', '0', d.balance) + money2('Tasa anual (%)', 'rate', '18', d.rate) + '</div>';
       html += '<div class="row2">' + money2('Cuota mensual', 'payment', 'Opcional', d.payment) + text2('Plazo restante (meses)', 'months', '60', d.months) + '</div>';
       html += '<label class="check"><input type="checkbox" data-fk="linkLoan"' + (d.linkLoan ? ' checked' : '') + '><span>Crear también la tabla de amortización</span></label>' +
@@ -299,7 +302,7 @@ function accSheetRead() {
   const val = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
   const chk = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.checked : false; };
   const out = {
-    name: val('name').trim(), bank: val('bank').trim(), last4: val('last4').trim(),
+    name: val('name').trim(), bank: val('bank').trim(), last4: val('last4').trim(), acctNo: val('acctNo').trim(),
     limit: val('limit'), balance: val('balance'), invested: val('invested'), rate: val('rate'),
     cutDay: val('cutDay'), dueDay: val('dueDay'), months: val('months'), payment: val('payment'),
     instrument: val('instrument').trim(), maturity: val('maturity'), linkLoan: chk('linkLoan'),
@@ -365,7 +368,8 @@ function saveAccFromSheet(id) {
     } else { acc = Object.assign({ id: uid() }, data); S.accounts.push(acc); }
   } else {
     const data = {
-      type: type, name: f.name.slice(0, 60), bank: f.bank, last4: f.last4,
+      type: type, name: f.name.slice(0, 60), bank: f.bank, last4: f.acctNo ? f.acctNo.replace(/[^0-9A-Za-z]/g, '').slice(-4) : f.last4,
+      acctNo: f.acctNo,
       limit: parseOrNull(f.limit), cutDay: intOrNull(f.cutDay), dueDay: intOrNull(f.dueDay),
       balance: parseOrNull(f.balance), invested: parseOrNull(f.invested), rate: parseOrNull(f.rate),
       months: intOrNull(f.months), payment: parseOrNull(f.payment),
@@ -373,7 +377,7 @@ function saveAccFromSheet(id) {
     };
     if (id) {
       acc = accById(id);
-      if (acc) { delete acc.currencies; delete acc.balances; delete acc.installments; delete acc.instRate; Object.assign(acc, data); }
+      if (acc) { delete acc.currencies; delete acc.balances; delete acc.installments; delete acc.instRate; delete acc.last4; Object.assign(acc, data); }
     } else { acc = Object.assign({ id: uid() }, data); S.accounts.push(acc); }
   }
   let msg = 'Cuenta guardada';

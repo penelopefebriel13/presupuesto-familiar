@@ -127,6 +127,7 @@ function loadState() {
       a.balances[cur] = Number(a.balance) || 0;
       a.currencies = [cur];
     }
+    if (a.type !== 'credito' && !a.acctNo && a.last4) a.acctNo = a.last4;
     return true;
   });
   st.loans = Array.isArray(st.loans) ? st.loans : [];
