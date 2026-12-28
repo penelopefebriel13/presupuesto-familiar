@@ -271,6 +271,11 @@ document.addEventListener('click', function (ev) {
       if (group === 'acc') {
         if (typeof changeExpenseAccount === 'function') changeExpenseAccount(val);
       }
+      if (group === 'rcur') {
+        const smb = document.querySelector('#sheetRoot .amount-wrap .cur');
+        if (smb) smb.textContent = curSym(val);
+        if (typeof updRecEq === 'function') updRecEq();
+      }
       if (group === 'ecur') {
         const curEl = document.querySelector('#sheetRoot .amount-wrap .cur');
         if (curEl) curEl.textContent = curSym(val);

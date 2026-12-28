@@ -27,7 +27,9 @@ function openExpenseSheet(id, defaults, override) {
   if (!d.accId || !payables.some(a => a.id === d.accId)) d.accId = (payables[0] || {}).id || '';
   const acc = accById(d.accId);
   const curList = accCurrencies(acc);
-  if (!d.currency || curList.indexOf(d.currency) < 0) d.currency = curList[0] || baseCur();
+  // cualquier gasto puede ir en RD$, US$ o €: la moneda de la cuenta va primero
+  const curChoices = ALL_CURS.slice().sort((a, b) => ((b === (curList[0] || baseCur())) ? 1 : 0) - ((a === (curList[0] || baseCur())) ? 1 : 0));
+  if (!d.currency || curChoices.indexOf(d.currency) < 0) d.currency = curList[0] || baseCur();
   const multiCur = curList.length > 1;
   const instCard = !!(acc && acc.installments);
   const isAP = d.method === 'applepay' && (!e || e.method === 'applepay');
@@ -51,13 +53,15 @@ function openExpenseSheet(id, defaults, override) {
   });
   html += '</div></div>';
 
-  if (multiCur) {
-    html += '<div class="field"><span class="flabel">Moneda del pago</span><div class="chips" data-group="ecur">' +
-      curList.map(c => '<button type="button" class="chip' + (c === d.currency ? ' on' : '') + '" data-act="chip" data-group="ecur" data-val="' + c + '">' + esc(CUR_LABEL[c] || c) + '</button>').join('') +
-      '</div><div class="hint">«' + esc(acc ? acc.name : '') + '» tiene saldo en ' + curList.map(c => esc(curSym(c))).join(' y ') + '; cada moneda lleva su propio balance.</div></div>';
-  } else if (curList[0] && curList[0] !== baseCur()) {
-    html += '<div class="hint" style="margin-top:8px">«' + esc(acc ? acc.name : '') + '» opera en ' + esc(curList[0]) + ': el gasto se registra en esa moneda.</div>';
-  }
+  const rateMissing = curChoices.filter(c => c !== baseCur()).filter(c => !(fxRate(c) > 0));
+  html += '<div class="field"><span class="flabel">Moneda del gasto</span><div class="chips" data-group="ecur">' +
+    curChoices.map(c => '<button type="button" class="chip' + (c === d.currency ? ' on' : '') + '" data-act="chip" data-group="ecur" data-val="' + c + '">' + esc(CUR_LABEL[c] || c) + '</button>').join('') +
+    '</div><div class="hint">' +
+    (multiCur
+      ? '«' + esc(acc ? acc.name : '') + '» tiene saldo en ' + curList.map(c => esc(curSym(c))).join(' y ') + '; cada moneda lleva su propio balance.'
+      : 'Si el gasto fue en dólares (o euros), elige esa moneda: se convierte a ' + esc(curSym(baseCur())) + ' con la tasa de Ajustes' + (fxRate('USD') > 0 ? ' (1 US$ = ' + money(fxRate('USD'), 2, baseCur()) + ')' : '') + '.') +
+    (rateMissing.length ? '<br>⚠️ Falta la tasa de ' + rateMissing.map(c => esc(curSym(c))).join(', ') + ': ponla en Ajustes → Tipo de cambio.' : '') +
+    '</div></div>';
 
   html += '<div class="field"><label>Comercio o descripción</label>' +
     '<input class="input" data-fk="desc" type="text" placeholder="Ej.: Supermercado Bravo" value="' + esc(d.desc) + '" autocomplete="off" enterkeyhint="done"></div>';
@@ -145,8 +149,7 @@ function changeExpenseAccount(accId) {
   if (!cur) return;
   const acc = accById(accId);
   const list = accCurrencies(acc);
-  let currency = cur.currency;
-  if (!currency || list.indexOf(currency) < 0) currency = list[0] || baseCur();
+  const currency = cur.currency || list[0] || baseCur();
   const amt = PFParsers.parseAmount(cur.amount);
   openExpenseSheet(cur.id || null, null, {
     accId: accId, currency: currency,
@@ -176,7 +179,8 @@ function readExpenseForm() {
   const currency = curEl ? curEl.getAttribute('data-val') : (accCurrencies(acc)[0] || baseCur());
   const cuotasEl = sh.querySelector('[data-fk="cuotas"]');
   const cuotas = Math.max(1, Math.round(num(cuotasEl ? cuotasEl.value : 1) || 1));
-  const fx = currency === baseCur() ? 1 : (fxRate(currency) || 1);
+  if (currency !== baseCur() && !(fxRate(currency) > 0)) { toast('Escribe el tipo de cambio de ' + curSym(currency) + ' en Ajustes'); return null; }
+  const fx = currency === baseCur() ? 1 : fxRate(currency);
   let cuotaMensual = null;
   if (cuotas > 1) cuotaMensual = installmentPayment(amount, acc ? acc.instRate : 0, cuotas);
   return {
