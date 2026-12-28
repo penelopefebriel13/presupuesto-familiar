@@ -278,6 +278,13 @@ function cardCutBlock(acc) {
   const info = cardCutInfo(acc);
   if (!info) return '';
   const days = info.daysToCut;
+  const curs = Object.keys(info.est || {});
+  const detalle = curs.map(c => {
+    const lim = acc.limits ? Number(acc.limits[c] || 0) : 0;
+    const est = Number(info.est[c] || 0), bal = Number(info.bal ? info.bal[c] : 0) || 0, sp = Number(info.spent ? info.spent[c] : 0) || 0;
+    return '<div class="small" style="margin-top:3px">' + esc(CUR_LABEL[c] || c) + ': saldo ' + money(bal, 2, c) + ' + consumo ' + money(sp, 2, c) + ' = <b>' + money(est, 2, c) + '</b>' +
+      (lim > 0 ? ' · <b>disponible ' + money(Math.max(0, lim - est), 2, c) + '</b> de ' + money(lim, 0, c) : '') + '</div>';
+  }).join('');
   return '<div class="card" style="margin-top:10px; padding:10px 12px">' +
     '<b>Al corte</b>' +
     '<div class="small" style="margin-top:4px">Último corte: ' + esc(fmtDay(info.lastCut, true)) +
@@ -285,7 +292,8 @@ function cardCutBlock(acc) {
     (info.dueDate ? ' · vence pago: ' + esc(fmtDay(info.dueDate, true)) : '') + '</div>' +
     '<div class="small" style="margin-top:4px">Consumo desde el último corte: <b>' + esc(curJoin(info.spent) || 'sin gastos registrados') + '</b></div>' +
     '<div class="small">Estimado al corte (saldo + consumo): <b>' + esc(curJoin(info.est) || money(0, 2)) + '</b></div>' +
-    (acc.dueDay ? '<div class="small">Vencimiento del pago: <b>' + esc(fmtDay(info.dueDate || nextDueDate(acc.dueDay, todayISO()), true)) + '</b> · te aviso ' + (Number(S.settings.remindDays) > 0 ? Number(S.settings.remindDays) : 5) + ' días antes</div>' : '') +
+    (curs.length > 1 ? '<div class="small" style="margin-top:6px"><b>Cada moneda por separado</b> (cada una con su límite)</div>' + detalle : '') +
+    (acc.dueDay ? '<div class="small" style="margin-top:4px">Vencimiento del pago: <b>' + esc(fmtDay(info.dueDate || nextDueDate(acc.dueDay, todayISO()), true)) + '</b> · te aviso ' + (Number(S.settings.remindDays) > 0 ? Number(S.settings.remindDays) : 5) + ' días antes</div>' : '') +
     '</div>';
 }
 function cardOwedLine(acc, info, cur) {
@@ -412,8 +420,8 @@ function openAccSheet(id, prefill) {
     if (!Object.keys(limMap).length && a && a.limit) limMap[curList[0] || baseCur()] = a.limit;
     curList.forEach(c => {
       html += '<div class="row2" style="margin-top:2px">' +
-        '<div><div class="flabel">Balance a pagar (' + esc(curSym(c)) + ' ' + esc(c) + ')</div><input class="input" data-fk="bal_' + c + '" type="text" inputmode="decimal" placeholder="0" value="' + esc(numVal(balMap[c])) + '"></div>' +
-        '<div><div class="flabel">Límite de crédito (' + esc(curSym(c)) + ' ' + esc(c) + ')</div><input class="input" data-fk="lim_' + c + '" type="text" inputmode="decimal" placeholder="Opcional" value="' + esc(numVal(limMap[c])) + '"></div>' +
+        '<div><div class="flabel">Balance a pagar (' + esc(CUR_LABEL[c] || c) + ')</div><input class="input" data-fk="bal_' + c + '" type="text" inputmode="decimal" placeholder="0" value="' + esc(numVal(balMap[c])) + '"></div>' +
+        '<div><div class="flabel">Límite de crédito (' + esc(CUR_LABEL[c] || c) + ')</div><input class="input" data-fk="lim_' + c + '" type="text" inputmode="decimal" placeholder="Opcional" value="' + esc(numVal(limMap[c])) + '"></div>' +
         '</div>';
     });
     html += '<div class="row2">' + text2('Fecha de corte (día)', 'cutDay', '1–31', d.cutDay) + text2('Vencimiento del pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';

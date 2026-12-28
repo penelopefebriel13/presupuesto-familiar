@@ -504,7 +504,8 @@ function openRecurringSheet(id, preset) {
     if (tLoan) {
       html += '<div class="hint" style="margin-top:-4px"><b>Próxima cuota: ' + esc(fmtDay(tLoan.due, true)) + ' (' + (tLoan.days === 0 ? 'hoy' : tLoan.days === 1 ? 'mañana' : 'en ' + tLoan.days + ' días') + ') · ' + esc(money(tLoan.cuota, 2, baseCur())) + '</b> · el pago se registra en la fecha de la cuota y la marca pagada en la tabla del préstamo.</div>';
     } else if (tDue) {
-      html += '<div class="hint" style="margin-top:-4px"><b>Vence el pago: ' + esc(fmtDay(tDue.due, true)) + ' (' + (tDue.days === 0 ? 'hoy' : tDue.days === 1 ? 'mañana' : 'en ' + tDue.days + ' días') + ')' + (tDue.hasDebt ? ' · debes ' + esc(curJoin(tDue.bal, 2)) : '') + '</b> · el pago se registra con la fecha de vencimiento de la tarjeta.</div>';
+      const cuantas = Object.keys(tDue.bal || {}).filter(c => Number(tDue.bal[c]) > 0).length;
+      html += '<div class="hint" style="margin-top:-4px"><b>Vence el pago: ' + esc(fmtDay(tDue.due, true)) + ' (' + (tDue.days === 0 ? 'hoy' : tDue.days === 1 ? 'mañana' : 'en ' + tDue.days + ' días') + ')' + (tDue.hasDebt ? ' · debes ' + esc(curJoin(tDue.bal, 2)) : '') + '</b> · el pago se registra con la fecha de vencimiento de la tarjeta.' + (cuantas > 1 ? ' Al pagar solo, se hace un pago por cada moneda con saldo (' + cuantas + ').' : '') + '</div>';
     }
     html += '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="recAuto"' + (d.autoAmount ? ' checked' : '') + '><span>Calcular el monto solo cada mes ' + (tIsLoan0 ? 'con la cuota del préstamo' : 'con el saldo que debes en la tarjeta') + '</span></label>';
     html += '<div class="field"><label>Monto fijo (si no es automático)</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol(baseCur())) + '</span>' +
