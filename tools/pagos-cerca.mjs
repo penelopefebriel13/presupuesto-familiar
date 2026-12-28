@@ -188,6 +188,7 @@ function dueItems(S, ahead) {
         } else if (tA) amt = accBalance(tA);
       } else amt = Number(r.amount) || 0;
       const soloCur = (r.payCur && r.payCur !== 'all') ? r.payCur : '';
+      if (soloCur && r.autoAmount && tA) amt = (accBalances(tA)[soloCur] || 0) * (fxRate(S, soloCur) || 1);
       out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (soloCur ? ' · solo ' + soloCur : ''), date: r.next, amount: amt });
       return;
     }
