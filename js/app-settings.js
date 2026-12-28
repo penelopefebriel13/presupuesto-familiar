@@ -441,6 +441,7 @@ document.addEventListener('change', function (ev) {
   }
   if (!fk) return;
   if (fk === 'tfrom' || fk === 'tto') { transferAccountChanged(); return; }
+  if (fk === 'recTo') { recTargetChanged(); return; }
   if (fk === 'reminders') { S.settings.reminders = t.checked; saveState(); render(); return; }
   if (fk === 'remindDays') {
     const d = Math.round(num(t.value));

@@ -305,6 +305,16 @@ function recMonthlyEq(amount, every, unit) {
   return a / e;
 }
 
+/* fecha de vencimiento de la tarjeta dentro del mes de la fecha dada (o el siguiente si ya pasó) */
+function alignToDay(iso, day) {
+  const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7));
+  const dd = Math.min(day, new Date(y, m, 0).getDate());
+  const cand = y + '-' + pad2(m) + '-' + pad2(dd);
+  if (cand >= iso) return cand;
+  const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+  return ny + '-' + pad2(nm) + '-' + pad2(Math.min(day, new Date(ny, nm, 0).getDate()));
+}
+
 /* ---------- pago de tarjeta como fijo (recurrente): saca el dinero de una cuenta y baja la deuda ---------- */
 function recTransferParts(r) {
   const to = accById(r.toId);
@@ -401,7 +411,8 @@ function runRecurringItem(id) {
   const r = (S.recurring || []).find(x => x.id === id);
   if (!r) return;
   if (recEnded(r)) { toast('Este fijo ya terminó'); return; }
-  createRecurringExpense(r, r.next <= todayISO() ? r.next : todayISO());
+  const esTr = r.kind === 'transfer';
+  createRecurringExpense(r, esTr ? r.next : (r.next <= todayISO() ? r.next : todayISO()));
   r.next = addPeriodISO(r.next, r.every, r.unit);
   r.done = (Number(r.done) || 0) + 1;
   saveState();
@@ -425,6 +436,9 @@ function openRecurringSheet(id, preset) {
   if (isTr) {
     if (!d.fromId || !cashList.some(a => a.id === d.fromId)) d.fromId = (cashList[0] || {}).id || '';
     if (!d.toId || !cardsList.some(a => a.id === d.toId)) d.toId = (cardsList[0] || {}).id || '';
+    // la próxima fecha y el pago caen en el día de vencimiento de la tarjeta
+    const tCard = accById(d.toId);
+    if (tCard && tCard.dueDay && !(r && r.next) && !(preset && preset.next)) d.next = alignToDay(d.next || todayISO(), Math.round(Number(tCard.dueDay) || 1));
   }
   let html = sheetHead(r ? (isTr ? 'Editar pago fijo de tarjeta' : (d.kind === 'ingreso' ? 'Editar ingreso fijo' : 'Editar gasto fijo')) : (isTr ? 'Pago fijo de tarjeta' : (d.kind === 'ingreso' ? 'Nuevo ingreso fijo' : 'Nuevo gasto fijo')),
     isTr ? 'Cada mes saca el dinero de una cuenta y paga tu tarjeta' : (d.kind === 'ingreso' ? 'Se repite solo: sueldo, alquiler que cobras, mesada…' : 'Se repite solo: alquiler, colegio, suscripciones…'));
@@ -439,6 +453,11 @@ function openRecurringSheet(id, preset) {
       (cashList.length ? cashList.map(a => '<option value="' + a.id + '"' + (a.id === d.fromId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>' +
       '<div><div class="flabel">A (la tarjeta)</div><select class="input" data-fk="recTo">' +
       (cardsList.length ? cardsList.map(a => '<option value="' + a.id + '"' + (a.id === d.toId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin tarjetas</option>') + '</select></div></div>';
+    const tCardObj = accById(d.toId);
+    const tDue = (tCardObj && typeof cardPayDue === 'function') ? cardPayDue(tCardObj) : null;
+    if (tDue) {
+      html += '<div class="hint" style="margin-top:-4px"><b>Vence el pago: ' + esc(fmtDay(tDue.due, true)) + ' (' + (tDue.days === 0 ? 'hoy' : tDue.days === 1 ? 'mañana' : 'en ' + tDue.days + ' días') + ')' + (tDue.hasDebt ? ' · debes ' + esc(curJoin(tDue.bal, 2)) : '') + '</b> · el pago se registra con la fecha de vencimiento de la tarjeta.</div>';
+    }
     html += '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="recAuto"' + (d.autoAmount ? ' checked' : '') + '><span>Calcular el monto solo cada mes con el saldo que debes en la tarjeta</span></label>';
     html += '<div class="field"><label>Monto fijo (si no es automático)</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol(baseCur())) + '</span>' +
       '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div>' +
@@ -530,6 +549,8 @@ function saveRecurringFromSheet(id) {
     if (!data.fromId) { toast('Elige la cuenta de donde sale el dinero'); return; }
     if (!data.toId) { toast('Elige la tarjeta que se paga'); return; }
     if (!data.autoAmount && !(Number(data.amount) > 0)) { toast('Escribe el monto o marca «calcular solo»'); return; }
+    const tCardS = accById(data.toId);
+    if (tCardS && tCardS.dueDay) data.next = alignToDay(data.next || todayISO(), Math.round(Number(tCardS.dueDay) || 1));
   }
   S.recurring = Array.isArray(S.recurring) ? S.recurring : [];
   if (id) {
@@ -570,6 +591,29 @@ function recKindChanged(kind) {
     remind: ck('remind'), itbis: ck('itbis'), note: v('note'), catId: catEl ? catEl.getAttribute('data-val') : '',
     endDate: v('endDate'), times: v('times'), currency: (sh.querySelector('.chip.on[data-group="rcur"]') || { getAttribute: function () { return ''; } }).getAttribute('data-val') || '',
     fromId: v('recFrom'), toId: v('recTo'), autoAmount: ck('recAuto'),
+    done: (curId && (S.recurring || []).find(x => x.id === curId) || {}).done || 0
+  });
+}
+
+/* al cambiar la tarjeta destino del pago fijo, la próxima fecha pasa a su día de vencimiento */
+function recTargetChanged() {
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!sh) return;
+  const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
+  const toId = v('recTo');
+  const tCard = accById(toId);
+  let next = v('next');
+  if (tCard && tCard.dueDay) next = alignToDay(next || todayISO(), Math.round(Number(tCard.dueDay) || 1));
+  const saveBtn = sh.querySelector('[data-act="saveRec"]');
+  const curId = saveBtn ? saveBtn.getAttribute('data-id') : '';
+  const unitEl = sh.querySelector('.chip.on[data-group="runit"]');
+  const autoEl = sh.querySelector('[data-fk="auto"]'), remEl = sh.querySelector('[data-fk="remind"]'), raEl = sh.querySelector('[data-fk="recAuto"]');
+  openRecurringSheet(curId || null, {
+    kind: 'transfer', name: v('name'), amount: v('amount'), every: v('every'),
+    unit: unitEl ? unitEl.getAttribute('data-val') : 'mes', next: next,
+    auto: autoEl ? autoEl.checked : false, remind: remEl ? remEl.checked : true,
+    note: v('note'), endDate: v('endDate'), times: v('times'),
+    fromId: v('recFrom'), toId: toId, autoAmount: raEl ? raEl.checked : false,
     done: (curId && (S.recurring || []).find(x => x.id === curId) || {}).done || 0
   });
 }
@@ -659,7 +703,7 @@ function viewRecurrentes() {
       let sub;
       if (isTr) {
         const fA = accById(r.fromId), tA = accById(r.toId);
-        sub = ended ? 'terminado' : 'Pago de tarjeta · ' + (fA ? fA.name : '—') + ' → ' + (tA ? tA.name : '—') + ' · ' + (r.autoAmount ? 'monto: saldo de la tarjeta' : 'monto fijo') + ' · ' + (due ? 'toca registrarlo' : 'próximo ' + fmtDay(r.next));
+        sub = ended ? 'terminado' : 'Pago de tarjeta · ' + (fA ? fA.name : '—') + ' → ' + (tA ? tA.name : '—') + ' · ' + (r.autoAmount ? 'monto: saldo de la tarjeta' : 'monto fijo') + ' · ' + (due ? 'toca registrarlo' : ((tA && tA.dueDay ? 'vence ' : 'próximo ') + fmtDay(r.next, true)));
       } else {
         sub = ended
           ? 'terminado' + (Number(r.times) > 0 ? ' · ' + (Number(r.done) || 0) + ' de ' + Number(r.times) : '')
