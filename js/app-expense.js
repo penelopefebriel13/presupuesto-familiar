@@ -42,15 +42,10 @@ function openExpenseSheet(id, defaults, override) {
   html += '<div class="field"><div class="amount-wrap"><span class="cur">' + esc(curSym(d.currency)) + '</span>' +
     '<input data-fk="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(amtStr(d.amount)) + '" aria-label="Monto"></div></div>';
 
-  html += '<div class="row2" style="margin-top:12px">' +
-    '<div><div class="flabel">Fecha</div><input class="input" data-fk="date" type="date" value="' + esc(d.date) + '"></div>' +
-    '<div><div class="flabel">Cuenta / tarjeta</div><select class="input" data-fk="accId">' +
-    (payables.length
-      ? payables.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('')
-      : '<option value="">Sin cuentas: agrega una en Cuentas</option>') +
-    '</select></div></div>';
+  html += '<div class="field" style="margin-top:12px"><label>Fecha</label><input class="input" data-fk="date" type="date" value="' + esc(d.date) + '"></div>';
 
-  html += '<div class="field"><span class="flabel">Pagado con</span><div class="chips" data-group="acc">';
+  html += '<div class="field"><span class="flabel">Pagado con</span><div class="chips" data-group="acc">' +
+    (payables.length ? '' : '<div class="hint">Sin cuentas: agrega una en Cuentas.</div>');
   payables.forEach(a => {
     html += '<button type="button" class="chip' + (a.id === d.accId ? ' on' : '') + '" data-act="chip" data-group="acc" data-val="' + a.id + '">' + accIcon(a) + ' ' + esc(a.name) + '</button>';
   });
@@ -108,10 +103,10 @@ function updCuotaHint() {
   if (!sh) return;
   const amtEl = sh.querySelector('[data-fk="amount"]');
   const cuEl = sh.querySelector('[data-fk="cuotas"]');
-  const accEl = sh.querySelector('[data-fk="accId"]');
+  const accEl = sh.querySelector('.chips[data-group="acc"] .chip.on');
   const amt = PFParsers.parseAmount(amtEl ? amtEl.value : '') || 0;
   const n = Math.max(1, Math.round(num(cuEl ? cuEl.value : 1) || 1));
-  const acc = accById(accEl ? accEl.value : '');
+  const acc = accById(accEl ? accEl.getAttribute('data-val') : '');
   const rate = acc ? Number(acc.instRate) || 0 : 0;
   const curEl = sh.querySelector('.chip.on[data-group="ecur"]');
   const cur = curEl ? curEl.getAttribute('data-val') : (accCurrencies(acc)[0] || baseCur());
@@ -137,7 +132,7 @@ function expSheetRead() {
   return {
     id: saveBtn ? saveBtn.getAttribute('data-id') : '',
     amount: v('amount'), date: v('date'), desc: v('desc'), note: v('note'),
-    accId: v('accId'), catId: catEl ? catEl.getAttribute('data-val') : '',
+    accId: (sh.querySelector('.chips[data-group="acc"] .chip.on') || { getAttribute: function () { return ''; } }).getAttribute('data-val'), catId: catEl ? catEl.getAttribute('data-val') : '',
     itbis: chk('itbis'), payAP: chk('payAP'), cuotas: v('cuotas'),
     currency: curEl ? curEl.getAttribute('data-val') : ''
   };
@@ -171,7 +166,8 @@ function readExpenseForm() {
   const desc = sh.querySelector('[data-fk="desc"]').value.trim();
   const catEl = sh.querySelector('.chip.on[data-group="cat"]');
   const catId = catEl ? catEl.getAttribute('data-val') : null;
-  const accId = sh.querySelector('[data-fk="accId"]').value || null;
+  const accChip = sh.querySelector('.chips[data-group="acc"] .chip.on');
+  const accId = (accChip ? accChip.getAttribute('data-val') : '') || null;
   const payAPEl = sh.querySelector('[data-fk="payAP"]');
   const itbis = sh.querySelector('[data-fk="itbis"]').checked;
   const note = sh.querySelector('[data-fk="note"]').value.trim();

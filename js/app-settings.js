@@ -227,7 +227,10 @@ document.addEventListener('click', function (ev) {
     case 'saveTransfer': saveTransferFromSheet(); break;
     case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
     case 'deleteTransfer': deleteTransfer(el.getAttribute('data-id')); break;
-    case 'openRec': openRecurringSheet(el.getAttribute('data-id')); break;
+    case 'openRec': openRecurringSheet(el.getAttribute('data-id'), el.getAttribute('data-kind') ? { kind: el.getAttribute('data-kind') } : null); break;
+    case 'openIncome': openIncomeSheet(el.getAttribute('data-id')); break;
+    case 'saveIncome': saveIncomeFromSheet(el.getAttribute('data-id')); break;
+    case 'deleteIncome': deleteIncome(el.getAttribute('data-id')); break;
     case 'saveRec': saveRecurringFromSheet(el.getAttribute('data-id')); break;
     case 'deleteRec': deleteRecurring(el.getAttribute('data-id')); break;
     case 'runRec': runRecurringItem(el.getAttribute('data-id')); break;
@@ -264,10 +267,9 @@ document.addEventListener('click', function (ev) {
       const val = el.getAttribute('data-val');
       const box = el.parentElement;
       if (box) Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b === el); });
+      if (group === 'rkind' && typeof recKindChanged === 'function') recKindChanged(val);
       if (group === 'acc') {
-        const sel = document.querySelector('#sheetRoot [data-fk="accId"]');
-        if (sel) sel.value = val;
-        if (sel && typeof changeExpenseAccount === 'function') changeExpenseAccount(val);
+        if (typeof changeExpenseAccount === 'function') changeExpenseAccount(val);
       }
       if (group === 'ecur') {
         const curEl = document.querySelector('#sheetRoot .amount-wrap .cur');

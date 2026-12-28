@@ -214,6 +214,7 @@ function mergeStates(local, remote) {
     if (y.accId && !accIds[y.accId] && !y.fromAccId) y.accId = null;
   }
   mergeItems('expenses', fixRefs);
+  mergeItems('incomes', fixRefs);
   mergeItems('transfers', fixRefs);
   mergeItems('recurring', fixRefs);
   mergeItems('loans', function (l) { if (l.accId && accRemap[l.accId]) l.accId = accRemap[l.accId]; });
@@ -231,6 +232,7 @@ function payloadSig(st) {
   const o = {
     expenses: st.expenses || [], accounts: st.accounts || [], categories: st.categories || [],
     loans: st.loans || [], transfers: st.transfers || [], recurring: st.recurring || [],
+    incomes: st.incomes || [],
     settings: Object.assign({}, st.settings || {}, { sync: null })
   };
   const s = JSON.stringify(o);
@@ -239,7 +241,7 @@ function payloadSig(st) {
   return s.length + ':' + h.toString(16);
 }
 function stateTotal(st) {
-  return (st.expenses || []).length + (st.accounts || []).length + (st.categories || []).length + (st.loans || []).length;
+  return (st.expenses || []).length + (st.accounts || []).length + (st.categories || []).length + (st.loans || []).length + (st.incomes || []).length;
 }
 
 async function syncSync(manual) {
