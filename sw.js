@@ -1,5 +1,5 @@
 /* Presupuesto Familiar — service worker: caché para funcionar sin internet */
-const CACHE = 'pf-v7';
+const CACHE = 'pf-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -19,7 +19,10 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); }));
+  // cache: 'reload' para no quedarse con la copia vieja que guarda el navegador (GitHub Pages cachea 10 min)
+  e.waitUntil(caches.open(CACHE)
+    .then(function (c) { return c.addAll(ASSETS.map(function (u) { return new Request(u, { cache: 'reload' }); })); })
+    .then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (e) {
@@ -40,7 +43,7 @@ self.addEventListener('fetch', function (e) {
   // la página (index.html) siempre se busca primero en la red: así la app instalada ve la versión nueva al abrir
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req).then(function (res) {
+      fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
         if (res && res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
