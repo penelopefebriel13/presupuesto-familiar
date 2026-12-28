@@ -2,7 +2,7 @@
 'use strict';
 
 const LS_KEY = 'pf_v_1';
-const BUILD = 'pf-v10';   // versión publicada (debe coincidir con CACHE en sw.js)
+const BUILD = 'pf-v11';   // versión publicada (debe coincidir con CACHE en sw.js)
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.08a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>',
@@ -115,15 +115,13 @@ function loadState() {
   st.categories = Array.isArray(st.categories) && st.categories.length ? st.categories : d.categories;
   st.accounts = Array.isArray(st.accounts) ? st.accounts : d.accounts;
   st.expenses = Array.isArray(st.expenses) ? st.expenses : [];
-  // migración: «Apple Pay» dejó de ser una cuenta (es una forma de pago con las tarjetas)
+  // migración: «Apple Pay» nunca fue una cuenta (es una forma de pagar con las tarjetas).
+  // Las versiones viejas la creaban como cuenta; sus gastos pasan a la tarjeta real o quedan sin cuenta.
   st.accounts = st.accounts.filter(a => {
     if (!a.type) a.type = 'efectivo';
     if (a.type === 'debito') a.type = 'corriente';
-    if (a.type === 'wallet') {
-      const used = st.expenses.some(e => e.accId === a.id);
-      if (!used) return false;
-      a.type = 'credito';
-    }
+    if (a.type === 'wallet') return false;
+    if (/^\s*apple\s*pay\s*$/i.test(a.name || '')) return false;
     if (a.type === 'credito' && !a.balances) {
       const cur = a.currency || st.settings.currency || 'DOP';
       a.balances = {};
@@ -138,6 +136,18 @@ function loadState() {
     if (a.type !== 'credito' && !a.acctNo && a.last4) a.acctNo = a.last4;
     return true;
   });
+  // gastos que apuntaban a una cuenta que ya no existe: los de Apple Pay van a una tarjeta real
+  const alive = {};
+  st.accounts.forEach(a => { alive[a.id] = a; });
+  const cards = st.accounts.filter(a => a.type === 'credito');
+  const apTarget = (st.settings.apCardId && alive[st.settings.apCardId] && alive[st.settings.apCardId].type === 'credito') ? st.settings.apCardId
+    : (cards.length === 1 ? cards[0].id
+      : ((st.settings.apLastCardId && alive[st.settings.apLastCardId] && alive[st.settings.apLastCardId].type === 'credito') ? st.settings.apLastCardId : null));
+  st.expenses.forEach(e => {
+    if (e.accId && !alive[e.accId]) e.accId = (e.method === 'applepay') ? apTarget : null;
+  });
+  if (st.settings.apCardId && !alive[st.settings.apCardId]) st.settings.apCardId = null;
+  if (st.settings.apLastCardId && !alive[st.settings.apLastCardId]) st.settings.apLastCardId = null;
   st.loans = Array.isArray(st.loans) ? st.loans : [];
   st.transfers = Array.isArray(st.transfers) ? st.transfers : [];
   st.recurring = Array.isArray(st.recurring) ? st.recurring : [];
