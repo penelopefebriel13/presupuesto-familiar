@@ -187,7 +187,8 @@ function dueItems(S, ahead) {
           amt = l ? (Number(l.payment) > 0 ? Number(l.payment) : annuity(Number(l.principal) || 0, l.annualRate, Number(l.months) || 0)) : 0;
         } else if (tA) amt = accBalance(tA);
       } else amt = Number(r.amount) || 0;
-      out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—'), date: r.next, amount: amt });
+      const soloCur = (r.payCur && r.payCur !== 'all') ? r.payCur : '';
+      out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (soloCur ? ' · solo ' + soloCur : ''), date: r.next, amount: amt });
       return;
     }
     const esIngreso = r.kind === 'ingreso';

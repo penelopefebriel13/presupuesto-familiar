@@ -337,13 +337,18 @@ function recTransferParts(r) {
     const amtL = round2(Number(r.amount) || 0);
     return amtL > 0 ? [{ cur: baseCur(), amount: amtL }] : [];
   }
+  const payCur = r.payCur || 'all';
   if (r.autoAmount) {
     const bal = accBalances(to);
     const out = [];
-    Object.keys(bal).forEach(c => { const v = Number(bal[c]) || 0; if (v > 0) out.push({ cur: c, amount: round2(v) }); });
+    Object.keys(bal).forEach(c => {
+      if (payCur !== 'all' && c !== payCur) return;
+      const v = Number(bal[c]) || 0;
+      if (v > 0) out.push({ cur: c, amount: round2(v) });
+    });
     return out;
   }
-  const cur = r.currency || (accCurrencies(to)[0] || baseCur());
+  const cur = (payCur !== 'all') ? payCur : (r.currency || (accCurrencies(to)[0] || baseCur()));
   const amt = round2(Number(r.amount) || 0);
   return amt > 0 ? [{ cur: cur, amount: amt }] : [];
 }
@@ -505,12 +510,20 @@ function openRecurringSheet(id, preset) {
       html += '<div class="hint" style="margin-top:-4px"><b>Próxima cuota: ' + esc(fmtDay(tLoan.due, true)) + ' (' + (tLoan.days === 0 ? 'hoy' : tLoan.days === 1 ? 'mañana' : 'en ' + tLoan.days + ' días') + ') · ' + esc(money(tLoan.cuota, 2, baseCur())) + '</b> · el pago se registra en la fecha de la cuota y la marca pagada en la tabla del préstamo.</div>';
     } else if (tDue) {
       const cuantas = Object.keys(tDue.bal || {}).filter(c => Number(tDue.bal[c]) > 0).length;
-      html += '<div class="hint" style="margin-top:-4px"><b>Vence el pago: ' + esc(fmtDay(tDue.due, true)) + ' (' + (tDue.days === 0 ? 'hoy' : tDue.days === 1 ? 'mañana' : 'en ' + tDue.days + ' días') + ')' + (tDue.hasDebt ? ' · debes ' + esc(curJoin(tDue.bal, 2)) : '') + '</b> · el pago se registra con la fecha de vencimiento de la tarjeta.' + (cuantas > 1 ? ' Al pagar solo, se hace un pago por cada moneda con saldo (' + cuantas + ').' : '') + '</div>';
+      html += '<div class="hint" style="margin-top:-4px"><b>Vence el pago: ' + esc(fmtDay(tDue.due, true)) + ' (' + (tDue.days === 0 ? 'hoy' : tDue.days === 1 ? 'mañana' : 'en ' + tDue.days + ' días') + ')' + (tDue.hasDebt ? ' · debes ' + esc(curJoin(tDue.bal, 2)) : '') + '</b> · el pago se registra con la fecha de vencimiento de la tarjeta.' + (cuantas > 1 ? ' Si pagas las dos monedas se hace un pago por cada una.' : '') + '</div>';
+    }
+    const tCurs = tCardObj ? accCurrencies(tCardObj) : [];
+    if (tCurs.length > 1) {
+      const pc = d.payCur || 'all';
+      html += '<div class="field"><span class="flabel">Moneda que paga este fijo</span><div class="chips" data-group="rpaycur">' +
+        '<button type="button" class="chip' + (pc === 'all' ? ' on' : '') + '" data-act="chip" data-group="rpaycur" data-val="all">Las dos</button>' +
+        tCurs.map(c => '<button type="button" class="chip' + (pc === c ? ' on' : '') + '" data-act="chip" data-group="rpaycur" data-val="' + c + '">solo ' + esc(curSym(c)) + '</button>').join('') +
+        '</div><div class="hint">Cada moneda de la tarjeta lleva su propio balance y su propio límite: puedes dejar un fijo que pague solo la de US$ (así el saldo en pesos lo pagas con otro fijo o a mano) o uno que pague las dos. Si pagas en US$ desde una cuenta en RD$, se descuenta la cuenta con la tasa del Banco Central.</div></div>';
     }
     html += '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="recAuto"' + (d.autoAmount ? ' checked' : '') + '><span>Calcular el monto solo cada mes ' + (tIsLoan0 ? 'con la cuota del préstamo' : 'con el saldo que debes en la tarjeta') + '</span></label>';
-    html += '<div class="field"><label>Monto fijo (si no es automático)</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol(baseCur())) + '</span>' +
+    html += '<div class="field"><label>Monto fijo (si no es automático)</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol((d.payCur && d.payCur !== 'all') ? d.payCur : baseCur())) + '</span>' +
       '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div>' +
-      '<div class="hint">Si marcas «calcular solo», cada mes se paga ' + (tIsLoan0 ? 'la cuota del préstamo que toque en su tabla' : 'el saldo a pagar que tenga la tarjeta en ese momento (en todas sus monedas)') + '. Si un mes cambió, edita el pago registrado o crea el fijo con monto manual.</div></div>';
+      '<div class="hint">Si marcas «calcular solo», cada mes se paga ' + (tIsLoan0 ? 'la cuota del préstamo que toque en su tabla' : 'el saldo a pagar que tenga la tarjeta en ese momento' + (d.payCur && d.payCur !== 'all' ? ' en ' + esc(curSym(d.payCur)) : ' (en todas sus monedas)')) + '. Si un mes cambió, edita el pago registrado o crea el fijo con monto manual.</div></div>';
   } else {
   html += '<div class="field"><label>Monto (' + esc(curSymbol(d.currency || baseCur())) + ')</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol(d.currency || baseCur())) + '</span>' +
     '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div></div>';
@@ -585,11 +598,13 @@ function saveRecurringFromSheet(id) {
   const kind = kindEl ? kindEl.getAttribute('data-val') : 'gasto';
   const rcurEl = sh.querySelector('.chip.on[data-group="rcur"]');
   const rcur = rcurEl ? rcurEl.getAttribute('data-val') : baseCur();
+  const rpayEl = sh.querySelector('.chip.on[data-group="rpaycur"]');
+  const payCur = rpayEl ? rpayEl.getAttribute('data-val') : 'all';
   const isTr = kind === 'transfer';
   if (!isTr && rcur !== baseCur() && !(fxRate(rcur) > 0)) { toast('Escribe el tipo de cambio de ' + curSym(rcur) + ' en Ajustes'); return; }
   const data = {
-    kind: kind, currency: kind === 'ingreso' ? rcur : (isTr ? '' : rcur), name: name.slice(0, 60), amount: round2(amountRaw || 0), catId: (kind === 'ingreso' || isTr) ? null : (catEl ? catEl.getAttribute('data-val') : null),
-    accId: v('accId') || null, fromId: v('recFrom') || null, toId: v('recTo') || null, autoAmount: isTr ? ck('recAuto') : false,
+    kind: kind, currency: kind === 'ingreso' ? rcur : (isTr ? (payCur !== 'all' ? payCur : '') : rcur), name: name.slice(0, 60), amount: round2(amountRaw || 0), catId: (kind === 'ingreso' || isTr) ? null : (catEl ? catEl.getAttribute('data-val') : null),
+    accId: v('accId') || null, fromId: v('recFrom') || null, toId: v('recTo') || null, autoAmount: isTr ? ck('recAuto') : false, payCur: isTr ? payCur : 'all',
     every: Math.max(1, Math.round(num(v('every')) || 1)), unit: unitEl ? unitEl.getAttribute('data-val') : 'mes',
     next: v('next') || todayISO(), endDate: v('endDate') || '', times: Math.max(0, Math.round(num(v('times')) || 0)),
     auto: ck('auto'), remind: ck('remind'), itbis: kind === 'gasto' ? ck('itbis') : false, note: v('note').trim()
@@ -641,6 +656,7 @@ function recKindChanged(kind) {
     remind: ck('remind'), itbis: ck('itbis'), note: v('note'), catId: catEl ? catEl.getAttribute('data-val') : '',
     endDate: v('endDate'), times: v('times'), currency: (sh.querySelector('.chip.on[data-group="rcur"]') || { getAttribute: function () { return ''; } }).getAttribute('data-val') || '',
     fromId: v('recFrom'), toId: v('recTo'), autoAmount: ck('recAuto'),
+    payCur: (sh.querySelector('.chip.on[data-group="rpaycur"]') || { getAttribute: function () { return ''; } }).getAttribute('data-val') || 'all',
     done: (curId && (S.recurring || []).find(x => x.id === curId) || {}).done || 0
   });
 }
@@ -665,6 +681,7 @@ function recTargetChanged() {
     auto: autoEl ? autoEl.checked : false, remind: remEl ? remEl.checked : true,
     note: v('note'), endDate: v('endDate'), times: v('times'),
     fromId: v('recFrom'), toId: toId, autoAmount: raEl ? raEl.checked : false,
+    payCur: (sh.querySelector('.chip.on[data-group="rpaycur"]') || { getAttribute: function () { return ''; } }).getAttribute('data-val') || 'all',
     done: (curId && (S.recurring || []).find(x => x.id === curId) || {}).done || 0
   });
 }
@@ -755,7 +772,8 @@ function viewRecurrentes() {
       if (isTr) {
         const fA = accById(r.fromId), tA = accById(r.toId);
         const esPrest = !!(tA && tA.type === 'prestamo' && tA.loanId);
-        sub = ended ? 'terminado' : (esPrest ? 'Pago de préstamo' : 'Pago de tarjeta') + ' · ' + (fA ? fA.name : '—') + ' → ' + (tA ? tA.name : '—') + ' · ' + (r.autoAmount ? (esPrest ? 'monto: cuota' : 'monto: saldo de la tarjeta') : 'monto fijo') + ' · ' + (due ? 'toca registrarlo' : ((esPrest || (tA && tA.dueDay) ? 'vence ' : 'próximo ') + fmtDay(r.next, true)));
+        const soloCur = (r.payCur && r.payCur !== 'all') ? r.payCur : '';
+        sub = ended ? 'terminado' : (esPrest ? 'Pago de préstamo' : 'Pago de tarjeta') + ' · ' + (fA ? fA.name : '—') + ' → ' + (tA ? tA.name : '—') + ' · ' + (r.autoAmount ? (esPrest ? 'monto: cuota' : (soloCur ? 'monto: saldo en ' + soloCur : 'monto: saldo de la tarjeta')) : 'monto fijo' + (soloCur ? ' en ' + soloCur : '')) + ' · ' + (due ? 'toca registrarlo' : ((esPrest || (tA && tA.dueDay) ? 'vence ' : 'próximo ') + fmtDay(r.next, true)));
       } else {
         sub = ended
           ? 'terminado' + (Number(r.times) > 0 ? ' · ' + (Number(r.done) || 0) + ' de ' + Number(r.times) : '')
@@ -845,8 +863,12 @@ function dueItems(daysAhead) {
     if (r.kind === 'transfer') {
       const tA = accById(r.toId);
       const esPrestD = !!(tA && tA.type === 'prestamo' && tA.loanId);
-      const amtD = r.autoAmount ? (esPrestD ? ((loanPayDue(tA) || {}).cuota || 0) : (tA ? accBalance(tA) : 0)) : (Number(r.amount) || 0);
-      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: (esPrestD ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (r.autoAmount ? (esPrestD ? ' · monto: cuota' : ' · monto: saldo') : ''), date: r.next, amount: amtD });
+      const soloD = (r.payCur && r.payCur !== 'all') ? r.payCur : '';
+      const amtD = r.autoAmount
+        ? (esPrestD ? ((loanPayDue(tA) || {}).cuota || 0)
+          : (tA ? (soloD ? ((accBalances(tA)[soloD] || 0) * (fxRate(soloD) || 1)) : accBalance(tA)) : 0))
+        : ((Number(r.amount) || 0) * (r.currency && r.currency !== baseCur() ? (fxRate(r.currency) || 1) : 1));
+      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: (esPrestD ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (r.autoAmount ? (esPrestD ? ' · monto: cuota' : (soloD ? ' · monto: saldo en ' + soloD : ' · monto: saldo')) : (soloD ? ' · fijo en ' + soloD : '')), date: r.next, amount: amtD });
       return;
     }
     const esIngreso = r.kind === 'ingreso';
