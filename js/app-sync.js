@@ -66,7 +66,23 @@ function syncCfg() {
   Object.keys(base).forEach(function (k) { if (cur[k] === undefined || cur[k] === null) cur[k] = base[k]; });
   return cur;
 }
-function syncReady() { const c = syncCfg(); return !!(c.token && c.pass); }
+function syncReady() { const c = syncCfg(); return !!(syncTok() && c.pass); }
+
+/* el token tal como se pega puede traer espacios, comillas o saltos de línea: se limpia */
+function syncNormToken(v) {
+  return String(v || '')
+    .replace(/[\s\u200B-\u200D\uFEFF]+/g, '')
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .replace(/^bearer+/i, '');
+}
+function syncTok() { return syncNormToken(syncCfg().token); }
+function syncTokenLook(tk) {
+  if (!tk) return 'vacío';
+  if (/^github_pat_/.test(tk)) return tk.length >= 80 ? 'fine-grained (' + tk.length + ' caracteres)' : '⚠️ fine-grained incompleto (' + tk.length + ' caracteres; los completos tienen 93)';
+  if (/^ghp_/.test(tk)) return tk.length === 40 ? 'clásico completo (40)' : '⚠️ clásico incompleto (' + tk.length + ' caracteres; los completos tienen 40)';
+  if (/^gh[ousr]_/.test(tk)) return 'token de GitHub de otro tipo (' + tk.slice(0, 4) + '…, ' + tk.length + ' caracteres)';
+  return 'no parece un token de GitHub (debe empezar con github_pat_ o ghp_)';
+}
 
 /* guarda metadatos de sincronización sin marcar los datos como "cambiados" */
 function syncSaveMeta() {
@@ -97,7 +113,7 @@ function ghErr(r) {
 async function syncFetchRemote() {
   const cfg = syncCfg();
   const url = GH_API + '/repos/' + cfg.owner + '/' + cfg.repo + '/contents/' + cfg.path + '?ref=main&t=' + Date.now();
-  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + syncTok(), Accept: 'application/vnd.github+json' }, cache: 'no-store' });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(await ghErr(r));
   const j = await r.json();
@@ -111,7 +127,7 @@ async function syncPutRemote(box, sha) {
   if (sha) body.sha = sha;
   const r = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo + '/contents/' + cfg.path, {
     method: 'PUT',
-    headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+    headers: { Authorization: 'Bearer ' + syncTok(), Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
   if (!r.ok) throw new Error(await ghErr(r));
@@ -147,7 +163,7 @@ function applyRemoteState(rs) {
 /* ---------- subir ---------- */
 async function syncPush(auto) {
   const cfg = syncCfg();
-  if (!cfg.token || !cfg.pass) { if (!auto) toast('Escribe el token y la frase de sincronización'); return false; }
+  if (!syncTok() || !cfg.pass) { if (!auto) toast('Escribe el token y la frase de sincronización'); return false; }
   if (!PFSync.available()) { toast('Abre la app desde https:// para poder cifrar'); return false; }
   try {
     if (!cfg.salt) { cfg.salt = PFSync.newSalt(); syncSaveMeta(); }
@@ -196,7 +212,7 @@ function whenStr(iso) {
 
 async function syncPull(manual) {
   const cfg = syncCfg();
-  if (!cfg.token || !cfg.pass) { if (manual) toast('Escribe el token y la frase de sincronización'); return false; }
+  if (!syncTok() || !cfg.pass) { if (manual) toast('Escribe el token y la frase de sincronización'); return false; }
   if (!PFSync.available()) { toast('Abre la app desde https:// para poder descifrar'); return false; }
   try {
     const rm = await syncFetchRemote();
@@ -243,7 +259,7 @@ function scheduleSyncPush() {
 /* ---------- conectar ---------- */
 async function syncConnect() {
   const cfg = syncCfg();
-  if (!cfg.token || !cfg.pass) { toast('Escribe el token y la frase de sincronización'); return; }
+  if (!syncTok() || !cfg.pass) { toast('Escribe el token y la frase de sincronización'); return; }
   toast('Conectando con GitHub…');
   try {
     const rm = await syncFetchRemote();
@@ -288,12 +304,14 @@ async function syncConnect() {
 
 /* ---------- diagnóstico de la conexión ---------- */
 let _diag = '';
+let _showTok = false;
 async function syncDiagnose() {
   const cfg = syncCfg();
   _diag = 'Revisando…'; render();
   const out = [];
-  if (!cfg.token) { _diag = 'Falta el token de GitHub.'; render(); return; }
-  const H = { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json' };
+  if (!syncTok()) { _diag = 'Falta el token de GitHub.'; render(); return; }
+  out.push('Tu token: ' + syncTokenLook(syncTok()));
+  const H = { Authorization: 'Bearer ' + syncTok(), Accept: 'application/vnd.github+json' };
   try {
     const r = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo, { headers: H, cache: 'no-store' });
     if (r.ok) {
@@ -363,7 +381,10 @@ function viewSincronizar() {
   }
 
   html += '<div class="card" style="margin-top:12px"><b>' + (ready ? 'Cambiar llaves' : 'Conectar') + '</b>' +
-    '<div class="field"><label>Token de GitHub</label><input class="input" type="password" autocomplete="off" data-fk="syncToken" placeholder="github_pat_…" value="' + esc(cfg.token) + '"><div class="hint">Fine-grained token con acceso solo al repositorio <b>' + esc(cfg.repo) + '</b> y permiso <b>Contents: Read and write</b>.</div></div>' +
+    '<div class="field"><label>Token de GitHub</label><input id="syncTokInput" class="input" type="' + (_showTok ? 'text' : 'password') + '" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-fk="syncToken" placeholder="github_pat_…" value="' + esc(cfg.token) + '">' +
+    '<div class="hint">Fine-grained token con acceso solo al repositorio <b>' + esc(cfg.repo) + '</b> y permiso <b>Contents: Read and write</b>.</div>' +
+    (cfg.token ? '<div class="hint" style="margin-top:4px">Guardado: <b>' + esc(syncTok().slice(0, 11)) + '…' + esc(syncTok().slice(-4)) + '</b> · ' + syncTokenLook(syncTok()) + '<br><label class="check" style="margin-top:6px"><input type="checkbox" data-fk="syncShowTok"' + (_showTok ? ' checked' : '') + '><span>Mostrar el token para revisarlo</span></label></div>' : '') +
+    '</div>' +
     '<div class="field"><label>Frase de sincronización</label><input class="input" type="password" autocomplete="off" data-fk="syncPass" placeholder="una frase larga que recuerdes" value="' + esc(cfg.pass) + '"><div class="hint">Úsala igual en todos tus equipos. Si la olvidas, los datos de la nube no se pueden descifrar (puedes seguir usando «Subir ahora» con datos nuevos).</div></div>' +
     '<div class="btn-row"><button class="btn primary block" data-act="syncConnect">' + (ready ? 'Reconectar y sincronizar' : 'Conectar y sincronizar') + '</button></div>' +
     '<div class="btn-row"><button class="btn sm block" data-act="syncTest">Probar conexión (sin subir ni bajar nada)</button></div>' +
@@ -389,8 +410,14 @@ document.addEventListener('change', function (ev) {
   const t = ev.target;
   const fk = t.getAttribute && t.getAttribute('data-fk');
   if (!fk) return;
-  if (fk === 'syncToken') { syncCfg().token = String(t.value || '').trim(); syncCfg().sha = ''; syncSaveMeta(); return; }
+  if (fk === 'syncToken') { syncCfg().token = syncNormToken(t.value); syncCfg().sha = ''; syncSaveMeta(); render(); return; }
   if (fk === 'syncPass') { syncCfg().pass = String(t.value || ''); syncCfg().sha = ''; syncSaveMeta(); return; }
+  if (fk === 'syncShowTok') {
+    _showTok = !!t.checked;
+    const inp = document.getElementById('syncTokInput');
+    if (inp) inp.type = _showTok ? 'text' : 'password';
+    return;
+  }
   if (fk === 'syncAuto') { syncCfg().auto = !!t.checked; syncSaveMeta(); return; }
 });
 
