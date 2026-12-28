@@ -9,7 +9,10 @@ function viewAjustes() {
   html += '<div class="rows">' +
     '<button class="row" data-act="go" data-view="reporte"><span class="ricon">📊</span><span class="rmain"><span class="rtitle">Reporte semanal</span><span class="rsub">Gastos por categoría, listo para correo</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="categorias"><span class="ricon">🗂️</span><span class="rmain"><span class="rtitle">Categorías y presupuestos</span><span class="rsub">Básicas + las tuyas · topes mensuales</span></span><span style="color:var(--muted)">›</span></button>' +
-    '<button class="row" data-act="go" data-view="cuentas"><span class="ricon">🏦</span><span class="rmain"><span class="rtitle">Cuentas y patrimonio</span><span class="rsub">Tarjetas, cuentas, préstamos e inversiones</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="cuentas"><span class="ricon">🏦</span><span class="rmain"><span class="rtitle">Cuentas y patrimonio</span><span class="rsub">Tarjetas, cuentas, préstamos, deudas e inversiones</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="transferencias"><span class="ricon">⇄</span><span class="rmain"><span class="rtitle">Transferencias y pagos</span><span class="rsub">Entre mis cuentas · pago de tarjetas, préstamos y deudas</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="recurrentes"><span class="ricon">🔁</span><span class="rmain"><span class="rtitle">Gastos fijos</span><span class="rsub">Mensuales, semanales o del periodo que elijas</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="vencimientos"><span class="ricon">📅</span><span class="rmain"><span class="rtitle">Vencimientos y recordatorios</span><span class="rsub">Avisos de pago de tarjetas, préstamos y fijos</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="importar"><span class="ricon">⇪</span><span class="rmain"><span class="rtitle">Importar estado de cuenta</span><span class="rsub">OFX, QFX, CSV o texto pegado</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="applepay"><span class="ricon">📲</span><span class="rmain"><span class="rtitle">Apple Pay</span><span class="rsub">Registro automático al pagar con el iPhone</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="respaldo"><span class="ricon">💾</span><span class="rmain"><span class="rtitle">Respaldo y datos</span><span class="rsub">' + total + ' gasto' + (total === 1 ? '' : 's') + ' · ' + S.loans.length + ' préstamo' + (S.loans.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
@@ -213,6 +216,15 @@ document.addEventListener('click', function (ev) {
   switch (act) {
     case 'tab': case 'go': go(el.getAttribute('data-view')); break;
     case 'forceUpdate': hardUpdate(); break;
+    case 'openTransfer': openTransferSheet(); break;
+    case 'saveTransfer': saveTransferFromSheet(); break;
+    case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
+    case 'deleteTransfer': deleteTransfer(el.getAttribute('data-id')); break;
+    case 'openRec': openRecurringSheet(el.getAttribute('data-id')); break;
+    case 'saveRec': saveRecurringFromSheet(el.getAttribute('data-id')); break;
+    case 'deleteRec': deleteRecurring(el.getAttribute('data-id')); break;
+    case 'runRec': runRecurringItem(el.getAttribute('data-id')); break;
+    case 'icsDue': exportDueIcs(); break;
     case 'back': back(); break;
     case 'closeSheet': closeSheet(); break;
     case 'backdrop': if (ev.target === el) closeSheet(); break;
@@ -259,6 +271,8 @@ document.addEventListener('click', function (ev) {
       if (group === 'method') updateLoanPreview();
       if (group === 'scope') updateRowPreview();
       if (group === 'atype') changeAccType(val);
+      if (group === 'tkind') changeTransferKind(val);
+      if (group === 'tcur') { const c = document.querySelector('#sheetRoot .amount-wrap .cur'); if (c) c.textContent = curSym(val); if (typeof updTransferHint === 'function') updTransferHint(); }
       if (group === 'apcard') { S.settings.apCardId = val || null; saveState(); render(); }
       break;
     }
@@ -328,6 +342,7 @@ document.addEventListener('input', function (ev) {
     return;
   }
   if (document.getElementById('cuotaHint') && (fk === 'amount' || fk === 'cuotas')) updCuotaHint();
+  if (document.getElementById('recEq') && (fk === 'amount' || fk === 'every')) updRecEq();
   if (document.getElementById('loanPreview')) updateLoanPreview();
   if (document.getElementById('rowPreview')) updateRowPreview();
 });
@@ -343,6 +358,13 @@ document.addEventListener('change', function (ev) {
     return;
   }
   if (!fk) return;
+  if (fk === 'tfrom' || fk === 'tto') { transferAccountChanged(); return; }
+  if (fk === 'reminders') { S.settings.reminders = t.checked; saveState(); render(); return; }
+  if (fk === 'remindDays') {
+    const d = Math.round(num(t.value));
+    if (!isNaN(d) && d >= 1 && d <= 60) { S.settings.remindDays = d; saveState(); render(); }
+    return;
+  }
   if (fk === 'accId') {
     const box = document.querySelector('#sheetRoot .chips[data-group="acc"]');
     if (box) Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b.getAttribute('data-val') === t.value); });
@@ -403,7 +425,7 @@ function handleDeepLink() {
       card = card || hp.get('t') || hp.get('tarjeta') || hp.get('card');
     }
   } catch (e) { }
-  if (v && ['reporte', 'inicio', 'gastos', 'cuentas', 'categorias', 'importar', 'applepay', 'ajustes', 'respaldo'].indexOf(v) >= 0) {
+  if (v && ['reporte', 'inicio', 'gastos', 'cuentas', 'categorias', 'importar', 'applepay', 'ajustes', 'respaldo', 'transferencias', 'recurrentes', 'vencimientos'].indexOf(v) >= 0) {
     setTimeout(function () { go(v); }, 150);
   }
   if (ap) {
@@ -442,6 +464,7 @@ function hardUpdate() {
 }
 
 function init() {
+  try { if (typeof runRecurring === 'function') runRecurring(); } catch (e) { }
   render();
   handleDeepLink();
   // con el teclado abierto, subir el campo enfocado para que no lo tape (hojas en iPhone)
@@ -482,5 +505,6 @@ window.__pf = {
   PFFin: PFFin, PFParsers: PFParsers,
   reportData: reportData, weeklyReportText: weeklyReportText, weeklyMailto: weeklyMailto, weekStartOf: weekStartOf,
   money: money,
-  updCuotaHint: updCuotaHint, changeExpenseAccount: changeExpenseAccount, accBalance: accBalance, baseCur: baseCur, fxRate: fxRate
+  updCuotaHint: updCuotaHint, changeExpenseAccount: changeExpenseAccount, accBalance: accBalance, baseCur: baseCur, fxRate: fxRate,
+  dueItems: dueItems, runRecurring: runRecurring, accBalanceDelta: accBalanceDelta, openTransferSheet: openTransferSheet, openRecurringSheet: openRecurringSheet
 };

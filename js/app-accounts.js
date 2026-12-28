@@ -6,6 +6,7 @@ const ACC_TYPES = [
   { v: 'ahorro', n: 'Ahorro', i: '🐖' },
   { v: 'credito', n: 'Tarjeta de crédito', i: '💳' },
   { v: 'prestamo', n: 'Préstamo', i: '🏠' },
+  { v: 'deuda', n: 'Deuda personal', i: '🤝' },
   { v: 'inversion', n: 'Inversión', i: '📈' },
   { v: 'efectivo', n: 'Efectivo', i: '💵' }
 ];
@@ -13,6 +14,7 @@ const ACC_GROUPS = [
   { t: ['corriente', 'ahorro', 'debito'], n: 'Cuentas bancarias' },
   { t: ['credito'], n: 'Tarjetas de crédito' },
   { t: ['prestamo'], n: 'Préstamos' },
+  { t: ['deuda'], n: 'Deudas con terceros' },
   { t: ['inversion'], n: 'Inversiones' },
   { t: ['efectivo'], n: 'Efectivo' }
 ];
@@ -35,7 +37,7 @@ function statementAccounts() {
   return list.length ? list : payableAccounts();
 }
 function creditAccounts() { return S.accounts.filter(a => a.type === 'credito'); }
-function accIsDebt(a) { return !!(a && (a.type === 'credito' || a.type === 'prestamo')); }
+function accIsDebt(a) { return !!(a && (a.type === 'credito' || a.type === 'prestamo' || a.type === 'deuda')); }
 
 /* monedas en las que se puede pagar con la cuenta */
 function accCurrencies(a) {
@@ -151,6 +153,11 @@ function accSub(a) {
     if (a.bank) p.push(a.bank);
     if (a.acctNo) p.push('N°\u00a0' + a.acctNo);
     if (a.dueDay) p.push('pago\u00a0' + a.dueDay);
+  } else if (a.type === 'deuda') {
+    if (a.bank) p.push(a.bank);
+    if (a.dueDate) p.push('vence\u00a0' + fmtDay(a.dueDate, true));
+    if (a.payment) p.push('cuota\u00a0' + m0(a.payment));
+    if (a.note) p.push(a.note);
   } else if (a.type === 'inversion') {
     if (a.bank) p.push(a.bank);
     if (a.instrument) p.push(a.instrument);
@@ -193,15 +200,16 @@ function accRowHtml(a) {
 }
 
 function viewCuentas() {
-  let disp = 0, invVal = 0, invIn = 0, tcDebt = 0, loanDebt = 0;
+  let disp = 0, invVal = 0, invIn = 0, tcDebt = 0, loanDebt = 0, deudaDebt = 0;
   S.accounts.forEach(a => {
     const b = accBalance(a);
     if (a.type === 'inversion') { invVal += b; invIn += Number(a.invested) || 0; }
     else if (a.type === 'credito') tcDebt += b;
     else if (a.type === 'prestamo') loanDebt += b;
+    else if (a.type === 'deuda') deudaDebt += b;
     else disp += b;
   });
-  const debt = tcDebt + loanDebt;
+  const debt = tcDebt + loanDebt + deudaDebt;
   const net = round2(disp + invVal - debt);
 
   let html = vhead('Cuentas', { right: '<button class="icon-btn" data-act="openAcc" aria-label="Nueva cuenta">＋</button>' });
@@ -222,6 +230,7 @@ function viewCuentas() {
       '<dt>📈 Inversiones</dt><dd>' + money(invVal) + '</dd>' +
       '<dt>💳 Tarjetas de crédito</dt><dd>' + (tcDebt > 0 ? '−' + money(tcDebt) : money(0)) + '</dd>' +
       '<dt>🏠 Préstamos</dt><dd>' + (loanDebt > 0 ? '−' + money(loanDebt) : money(0)) + '</dd>' +
+      (deudaDebt > 0 ? '<dt>🤝 Deudas personales</dt><dd>−' + money(deudaDebt) + '</dd>' : '') +
       '</dl>' +
       '<div class="help">Patrimonio neto = disponible + inversiones − deudas. Las tarjetas en otras monedas se convierten con la tasa de Ajustes.</div>' +
       '</div>';
@@ -241,7 +250,7 @@ function viewCuentas() {
 /* ---------- hoja de cuenta ---------- */
 function openAccSheet(id, prefill) {
   const a = id ? accById(id) : null;
-  const base = a ? Object.assign({}, a) : { name: '', type: 'credito', bank: '', last4: '', limit: null, cutDay: null, dueDay: null, balance: null, invested: null, rate: null, months: null, payment: null, instrument: '', maturity: '', loanId: null, installments: false, instRate: null };
+  const base = a ? Object.assign({}, a) : { name: '', type: 'credito', bank: '', last4: '', limit: null, cutDay: null, dueDay: null, balance: null, invested: null, rate: null, months: null, payment: null, instrument: '', maturity: '', loanId: null, installments: false, instRate: null, dueDate: '', note: '' };
   const d = Object.assign({ linkLoan: true }, base, prefill || {});
   const type = d.type || 'credito';
   const linked = a && a.loanId ? loanById(a.loanId) : null;
@@ -251,7 +260,7 @@ function openAccSheet(id, prefill) {
 
   let html = sheetHead(a ? 'Editar cuenta' : 'Nueva cuenta', a ? accTypeLabel(type) : 'Elige el tipo');
   html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name || '') + '" placeholder="' +
-    (type === 'credito' ? 'Ej.: Visa Popular' : type === 'inversion' ? 'Ej.: Certificado BHD' : type === 'prestamo' ? 'Ej.: Préstamo personal' : type === 'corriente' ? 'Ej.: Cuenta de nómina' : type === 'ahorro' ? 'Ej.: Ahorro vivienda' : 'Ej.: Efectivo de la casa') + '"></div>';
+    (type === 'credito' ? 'Ej.: Visa Popular' : type === 'inversion' ? 'Ej.: Certificado BHD' : type === 'prestamo' ? 'Ej.: Préstamo personal' : type === 'deuda' ? 'Ej.: Le debo a mi hermano' : type === 'corriente' ? 'Ej.: Cuenta de nómina' : type === 'ahorro' ? 'Ej.: Ahorro vivienda' : 'Ej.: Efectivo de la casa') + '"></div>';
   html += '<div class="field"><span class="flabel">Tipo</span><div class="chips" data-group="atype">' +
     ACC_TYPES.map(t => '<button type="button" class="chip' + (t.v === type ? ' on' : '') + '" data-act="chip" data-group="atype" data-val="' + t.v + '" style="padding:6px 11px;font-size:13px">' + t.i + ' ' + t.n + '</button>').join('') + '</div></div>';
 
@@ -295,6 +304,11 @@ function openAccSheet(id, prefill) {
       html += '<label class="check"><input type="checkbox" data-fk="linkLoan"' + (d.linkLoan ? ' checked' : '') + '><span>Crear también la tabla de amortización</span></label>' +
         '<div class="hint">Con saldo, tasa y plazo la app arma la tabla desde el próximo mes; el balance de la cuenta se actualiza con cada cuota.</div>';
     }
+  } else if (type === 'deuda') {
+    html += '<div class="row2" style="margin-top:14px">' + money2('Monto que debo (' + esc(baseCur()) + ')', 'balance', '0', d.balance) + text2('A quién le debo', 'bank', 'Ej.: Juan Pérez', d.bank) + '</div>';
+    html += '<div class="row2">' + money2('Cuota acordada (opcional)', 'payment', 'Opcional', d.payment) + '<div><div class="flabel">Fecha de vencimiento (opcional)</div><input class="input" data-fk="dueDate" type="date" value="' + esc(d.dueDate || '') + '"></div></div>';
+    html += '<div class="field"><label>Nota (opcional)</label><input class="input" data-fk="note" type="text" placeholder="Ej.: sin intereses, pagar en 3 partes" value="' + esc(d.note || '') + '"></div>';
+    html += '<div class="hint">Esta deuda entra al patrimonio como deuda. Cuando la pagues desde «Transferir o pagar → Pago de deuda», su saldo baja.</div>';
   } else if (type === 'inversion') {
     html += '<div class="row2" style="margin-top:14px">' + text2('Banco o institución', 'bank', 'BHD, Popular, puesto de bolsa…', d.bank) + text2('Instrumento', 'instrument', 'Certificado, fondo, acciones…', d.instrument) + '</div>';
     html += '<div class="row2">' + money2('Monto invertido o aportado', 'invested', '0', d.invested) + money2('Valor actual', 'balance', '0', d.balance) + '</div>';
@@ -317,6 +331,7 @@ function accSheetRead() {
     limit: val('limit'), balance: val('balance'), invested: val('invested'), rate: val('rate'),
     cutDay: val('cutDay'), dueDay: val('dueDay'), months: val('months'), payment: val('payment'),
     instrument: val('instrument').trim(), maturity: val('maturity'), linkLoan: chk('linkLoan'),
+    dueDate: val('dueDate'), note: val('note').trim(),
     installments: chk('installments'), instRate: val('instRate')
   };
   const curChips = sh.querySelectorAll('.chip[data-group="acur"]');
@@ -393,7 +408,7 @@ function saveAccFromSheet(id) {
       limit: parseOrNull(f.limit), cutDay: intOrNull(f.cutDay), dueDay: intOrNull(f.dueDay),
       balance: parseOrNull(f.balance), invested: parseOrNull(f.invested), rate: parseOrNull(f.rate),
       months: intOrNull(f.months), payment: parseOrNull(f.payment),
-      instrument: f.instrument, maturity: f.maturity || ''
+      instrument: f.instrument, maturity: f.maturity || '', dueDate: f.dueDate || '', note: f.note || ''
     };
     if (id) {
       acc = accById(id);

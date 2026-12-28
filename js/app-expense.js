@@ -145,6 +145,7 @@ function expSheetRead() {
 
 /* al cambiar de cuenta: la moneda disponible y/o las cuotas cambian → reabrir la hoja */
 function changeExpenseAccount(accId) {
+  if (!document.querySelector('#sheetRoot [data-act="saveExpense"]')) return; // solo la hoja de gasto
   const cur = expSheetRead();
   if (!cur) return;
   const acc = accById(accId);

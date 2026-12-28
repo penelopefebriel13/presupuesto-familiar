@@ -1,5 +1,5 @@
 /* Presupuesto Familiar — service worker: caché para funcionar sin internet */
-const CACHE = 'pf-v8';
+const CACHE = 'pf-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/app-loans.js',
   './js/app-import.js',
   './js/app-report.js',
+  './js/app-more.js',
   './js/app-settings.js',
   './icons/icon-180.png',
   './icons/icon-512.png'

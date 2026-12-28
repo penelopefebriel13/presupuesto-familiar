@@ -1,0 +1,575 @@
+/* Presupuesto Familiar — transferencias y pagos, gastos fijos (recurrentes) y vencimientos */
+'use strict';
+
+/* ============================================================
+   1. SALDOS: ajuste de un saldo por moneda
+   ============================================================ */
+function recalcCreditBalance(a) {
+  if (!a || a.type !== 'credito') return;
+  a.balance = round2(Object.keys(a.balances || {}).reduce((s, c) => s + (Number(a.balances[c]) || 0) * (c === baseCur() ? 1 : (fxRate(c) || 1)), 0));
+}
+/* suma delta al saldo/deuda de la cuenta en la moneda cur; devuelve el cambio aplicado (para poder deshacer) */
+function accBalanceDelta(a, cur, delta) {
+  if (!a || !delta) return null;
+  if (a.type === 'credito') {
+    a.balances = a.balances || {};
+    const list = accCurrencies(a);
+    const c = (cur && list.indexOf(cur) >= 0) ? cur : (list[0] || baseCur());
+    const before = Number(a.balances[c]) || 0;
+    const after = Math.max(0, round2(before + delta));
+    a.balances[c] = after;
+    recalcCreditBalance(a);
+    return { accId: a.id, cur: c, delta: round2(after - before) };
+  }
+  const before = Number(a.balance) || 0;
+  const after = round2(before + delta);
+  a.balance = after;
+  return { accId: a.id, cur: baseCur(), delta: round2(after - before) };
+}
+
+/* ============================================================
+   2. TRANSFERENCIAS ENTRE CUENTAS Y PAGOS (TC, préstamo, deuda)
+   ============================================================ */
+const TR_KINDS = [
+  { v: 'transfer', n: 'Transferencia', i: '⇄' },
+  { v: 'ccpay', n: 'Pago de tarjeta', i: '💳' },
+  { v: 'loanpay', n: 'Pago de préstamo', i: '🏠' },
+  { v: 'debtpay', n: 'Pago de deuda', i: '🤝' }
+];
+const TR_META = { transfer: { i: '⇄', n: 'Transferencia' }, ccpay: { i: '💳', n: 'Pago de tarjeta' }, loanpay: { i: '🏠', n: 'Pago de préstamo' }, debtpay: { i: '🤝', n: 'Pago de deuda' } };
+
+function cashAccounts() { return S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0); }
+function transferFromOptions(kind) {
+  return kind === 'transfer' ? S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito', 'credito'].indexOf(a.type) >= 0) : cashAccounts();
+}
+function transferToOptions(kind) {
+  if (kind === 'ccpay') return S.accounts.filter(a => a.type === 'credito');
+  if (kind === 'loanpay') return S.accounts.filter(a => a.type === 'prestamo');
+  if (kind === 'debtpay') return S.accounts.filter(a => a.type === 'deuda');
+  return cashAccounts();
+}
+
+function transferSheetRead() {
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!sh) return null;
+  const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
+  const kindEl = sh.querySelector('.chip.on[data-group="tkind"]');
+  const curEl = sh.querySelector('.chip.on[data-group="tcur"]');
+  return {
+    kind: kindEl ? kindEl.getAttribute('data-val') : 'transfer',
+    fromId: v('tfrom'), toId: v('tto'), amount: v('tamount'), date: v('tdate'), note: v('tnote'),
+    cur: curEl ? curEl.getAttribute('data-val') : ''
+  };
+}
+
+function openTransferSheet(preset) {
+  const p = preset || {};
+  const kind = p.kind || 'transfer';
+  const froms = transferFromOptions(kind);
+  const tos = transferToOptions(kind);
+  if (!froms.length || !tos.length) {
+    toast(kind === 'transfer' ? 'Agrega al menos dos cuentas en la pestaña Cuentas' : 'Primero agrega la tarjeta, préstamo o deuda en Cuentas');
+    return;
+  }
+  let fromId = froms.some(a => a.id === p.fromId) ? p.fromId : froms[0].id;
+  let toId = tos.some(a => a.id === p.toId) ? p.toId : tos[0].id;
+  if (fromId === toId) {
+    const alt = tos.find(a => a.id !== fromId);
+    if (alt) toId = alt.id; else { const alt2 = froms.find(a => a.id !== toId); if (alt2) fromId = alt2.id; }
+  }
+  const from = accById(fromId), to = accById(toId);
+  const curs = (to && to.type === 'credito') ? accCurrencies(to) : [baseCur()];
+  const cur = curs.indexOf(p.cur) >= 0 ? p.cur : curs[0];
+  const linked = to && to.type === 'prestamo' && !!to.loanId;
+
+  let html = sheetHead('Transferencia o pago', 'Mueve saldo entre tus cuentas sin registrar un gasto');
+  html += '<div class="field"><span class="flabel">¿Qué vas a hacer?</span><div class="chips" data-group="tkind">' +
+    TR_KINDS.map(k => '<button type="button" class="chip' + (k.v === kind ? ' on' : '') + '" data-act="chip" data-group="tkind" data-val="' + k.v + '">' + k.i + ' ' + k.n + '</button>').join('') +
+    '</div></div>';
+
+  html += '<div class="row2" style="margin-top:10px">' +
+    '<div><div class="flabel">De (origen)</div><select class="input" data-fk="tfrom">' +
+    froms.map(a => '<option value="' + a.id + '"' + (a.id === fromId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') + '</select></div>' +
+    '<div><div class="flabel">A (destino)</div><select class="input" data-fk="tto">' +
+    tos.map(a => '<option value="' + a.id + '"' + (a.id === toId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') + '</select></div></div>';
+
+  html += '<div class="field" style="margin-top:12px"><div class="amount-wrap"><span class="cur">' + esc(curSym(cur)) + '</span>' +
+    '<input data-fk="tamount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(p.amount === undefined || p.amount === null ? '' : String(p.amount)) + '" aria-label="Monto"></div></div>';
+
+  if (curs.length > 1) {
+    html += '<div class="field"><span class="flabel">Moneda del pago</span><div class="chips" data-group="tcur">' +
+      curs.map(c => '<button type="button" class="chip' + (c === cur ? ' on' : '') + '" data-act="chip" data-group="tcur" data-val="' + c + '">' + esc(CUR_LABEL[c] || c) + '</button>').join('') +
+      '</div><div class="hint">«' + esc(to ? to.name : '') + '» tiene saldo en ' + curs.map(c => esc(curSym(c))).join(' y ') + '.</div></div>';
+  }
+
+  html += '<div class="row2">' +
+    '<div><div class="flabel">Fecha</div><input class="input" data-fk="tdate" type="date" value="' + esc(p.date || todayISO()) + '"></div>' +
+    '<div><div class="flabel">Nota (opcional)</div><input class="input" data-fk="tnote" type="text" placeholder="Ej.: pago mínima" value="' + esc(p.note || '') + '"></div></div>';
+
+  html += '<div class="hint" id="trHint" style="margin-top:10px">' + esc(transferHint(from, to, cur, linked)) + '</div>';
+
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cancelar</button>' +
+    '<button class="btn primary" data-act="saveTransfer">Guardar</button></div>';
+  openSheet(html);
+}
+
+function transferHint(from, to, cur, linked) {
+  if (!from || !to) return '';
+  const c = cur && cur !== baseCur() ? ' ' + cur : '';
+  if (linked) return 'Se descuenta de ' + from.name + ' el monto en ' + (baseCur()) + '. El saldo de ' + to.name + ' lo lleva su tabla de amortización (marca las cuotas pagadas en la tabla).';
+  if (to.type === 'credito') return 'Se descuenta de ' + from.name + ' y baja la deuda de ' + to.name + ' (' + (cur || baseCur()) + ').';
+  if (to.type === 'prestamo' || to.type === 'deuda') return 'Se descuenta de ' + from.name + ' y baja el saldo de ' + to.name + '.';
+  return 'Se descuenta de ' + from.name + ' y se suma a ' + to.name + '.';
+}
+
+function updTransferHint() {
+  const box = document.getElementById('trHint');
+  const f = transferSheetRead();
+  if (!box || !f) return;
+  const from = accById(f.fromId), to = accById(f.toId);
+  const cur = f.cur || ((to && to.type === 'credito') ? (accCurrencies(to)[0] || baseCur()) : baseCur());
+  box.textContent = transferHint(from, to, cur, to && to.type === 'prestamo' && !!to.loanId);
+}
+function changeTransferKind(kind) {
+  const cur = transferSheetRead();
+  if (!cur) return;
+  openTransferSheet(Object.assign({}, cur, { kind: kind, fromId: '', toId: '' }));
+}
+function transferAccountChanged() {
+  const cur = transferSheetRead();
+  if (!cur) return;
+  openTransferSheet(cur);
+}
+
+function saveTransferFromSheet() {
+  const f = transferSheetRead();
+  if (!f) return;
+  const amount = PFParsers.parseAmount(f.amount);
+  if (amount === null || !(amount > 0)) { toast('Escribe un monto mayor que cero'); return; }
+  const from = accById(f.fromId), to = accById(f.toId);
+  if (!from || !to) { toast('Elige la cuenta de origen y la de destino'); return; }
+  if (from.id === to.id) { toast('El origen y el destino no pueden ser la misma cuenta'); return; }
+  const cur = f.cur || ((to.type === 'credito') ? (accCurrencies(to)[0] || baseCur()) : baseCur());
+  const amountBase = round2(amount * (cur === baseCur() ? 1 : (fxRate(cur) || 1)));
+  const applied = [];
+  const push = (acc, c, d) => { const r = accBalanceDelta(acc, c, d); if (r) applied.push(r); };
+
+  // origen
+  if (from.type === 'credito') {
+    const fcur = accCurrencies(from)[0] || baseCur();
+    const amt = (fcur === cur) ? amount : round2(amountBase / (fxRate(fcur) || 1));
+    push(from, fcur, +amt);            // avance de efectivo: sube la deuda
+  } else if (['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(from.type) >= 0) {
+    push(from, baseCur(), -amountBase);
+  }
+
+  // destino
+  if (to.type === 'credito') {
+    const list = accCurrencies(to);
+    const tcur = list.indexOf(cur) >= 0 ? cur : (list[0] || baseCur());
+    const amt = (tcur === cur) ? amount : round2(amountBase / (fxRate(tcur) || 1));
+    push(to, tcur, -amt);              // pago: baja la deuda
+  } else if (to.type === 'prestamo' && to.loanId) {
+    // tabla de amortización: no se toca el saldo
+  } else if (to.type === 'prestamo' || to.type === 'deuda') {
+    push(to, baseCur(), -amountBase);
+  } else {
+    push(to, baseCur(), +amountBase);
+  }
+
+  const rec = {
+    id: uid(), date: f.date || todayISO(), kind: f.kind, fromId: from.id, toId: to.id,
+    amount: round2(amount), cur: cur, amountBase: amountBase, note: (f.note || '').trim(),
+    applied: applied, createdAt: Date.now()
+  };
+  S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
+  S.transfers.push(rec);
+  saveState();
+  closeSheet();
+  UI.month = monthKey(rec.date);
+  render();
+  toast(TR_META[rec.kind].n + ' guardada');
+}
+
+function deleteTransfer(id) {
+  const t = (S.transfers || []).find(x => x.id === id);
+  if (!t) return;
+  if (!confirm('¿Eliminar esta ' + TR_META[t.kind].n.toLowerCase() + ' de ' + money(t.amount, 2, t.cur) + '? Se devuelven los saldos a como estaban.')) return;
+  (t.applied || []).forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
+  S.transfers = S.transfers.filter(x => x.id !== id);
+  saveState();
+  closeSheet();
+  render();
+  toast('Eliminada: los saldos volvieron atrás');
+}
+
+function openTransferDetail(id) {
+  const t = (S.transfers || []).find(x => x.id === id);
+  if (!t) return;
+  const from = accById(t.fromId), to = accById(t.toId);
+  const meta = TR_META[t.kind] || TR_META.transfer;
+  let html = sheetHead(meta.n, fmtDay(t.date, true));
+  html += '<div class="card tight"><div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' + money(t.amount, 2, t.cur) + '</div>' +
+    '<div class="small" style="margin-top:4px">' + esc((from ? from.name : '—') + ' → ' + (to ? to.name : '—')) + '</div>' +
+    (t.note ? '<div class="small" style="margin-top:2px">' + esc(t.note) + '</div>' : '') + '</div>';
+  html += '<div class="btn-row sheet-foot"><button class="btn danger" data-act="deleteTransfer" data-id="' + t.id + '">Eliminar</button>' +
+    '<button class="btn" data-act="closeSheet">Cerrar</button></div>';
+  openSheet(html);
+}
+
+function viewTransferencias() {
+  const k = UI.month;
+  const list = (S.transfers || []).filter(t => String(t.date || '').slice(0, 7) === k).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
+  let html = vhead('Transferencias y pagos', { back: true, right: '<button class="icon-btn" data-act="openTransfer" aria-label="Nueva transferencia">＋</button>' });
+  html += '<div class="vbody">';
+  html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' + monthNav() + '</div>';
+  html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="openTransfer">＋ Transferir o pagar</button></div>';
+  if (!list.length) {
+    html += '<div class="card" style="margin-top:12px"><div class="empty"><div class="e-ico">⇄</div>' +
+      '<p>Registra aquí los traspasos entre tus cuentas (de ahorro a corriente, etc.) y los pagos de tarjetas, préstamos y deudas personales.</p>' +
+      '<p class="small" style="margin-top:-4px">Al guardar, el saldo de las cuentas se ajusta solo; si lo eliminas, los saldos vuelven a como estaban.</p>' +
+      '<button class="btn primary sm" data-act="openTransfer">＋ Hacer el primero</button></div></div>';
+  } else {
+    html += '<div class="rows" style="margin-top:12px">' + list.map(t => {
+      const from = accById(t.fromId), to = accById(t.toId);
+      const meta = TR_META[t.kind] || TR_META.transfer;
+      const title = t.kind === 'transfer' ? ((from ? from.name : '—') + ' → ' + (to ? to.name : '—')) : (meta.n + ' · ' + (to ? to.name : '—'));
+      const sub = fmtDay(t.date) + ' · de ' + (from ? from.name : '—') + (t.note ? ' · ' + t.note : '');
+      return '<button class="row" data-act="openTransferRow" data-id="' + t.id + '"><span class="ricon">' + meta.i + '</span>' +
+        '<span class="rmain"><span class="rtitle">' + esc(title) + '</span><span class="rsub">' + esc(sub) + '</span></span>' +
+        '<span class="ramt">' + money(t.amount, 2, t.cur) + '</span></button>';
+    }).join('') + '</div>';
+    const total = round2(list.reduce((a, t) => a + (Number(t.amountBase) || 0), 0));
+    html += '<div class="card tight" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center"><span class="small">Total movido en ' + esc(MONTHS[Number(k.slice(5, 7)) - 1]) + '</span><b>' + money(total, 0) + '</b></div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+/* ============================================================
+   3. GASTOS FIJOS (RECURRENTES)
+   ============================================================ */
+const REC_UNITS = [
+  { v: 'semana', n: 'semana' },
+  { v: 'mes', n: 'mes' },
+  { v: 'ano', n: 'año' },
+  { v: 'dia', n: 'día' }
+];
+function addPeriodISO(iso, every, unit) {
+  const n = Math.max(1, Math.round(Number(every) || 1));
+  if (unit === 'dia') return isoAddDays(iso, n);
+  if (unit === 'semana') return isoAddDays(iso, 7 * n);
+  if (unit === 'ano') return PFFin.addMonthsISO(iso, 12 * n);
+  return PFFin.addMonthsISO(iso, n);
+}
+function recEveryLabel(every, unit) {
+  const n = Math.max(1, Math.round(Number(every) || 1));
+  const u = { dia: 'día', semana: 'semana', mes: 'mes', ano: 'año' }[unit] || 'mes';
+  return 'cada ' + n + ' ' + u + (n === 1 ? '' : (u === 'mes' ? 'es' : 's'));
+}
+function recMonthlyEq(amount, every, unit) {
+  const e = Math.max(1, Number(every) || 1);
+  const a = Number(amount) || 0;
+  if (unit === 'dia') return a * 30.44 / e;
+  if (unit === 'semana') return a * 4.345 / e;
+  if (unit === 'ano') return a / (12 * e);
+  return a / e;
+}
+
+function createRecurringExpense(r, dateISO) {
+  const acc = accById(r.accId);
+  const cur = (acc && acc.type === 'credito') ? (accCurrencies(acc)[0] || baseCur()) : baseCur();
+  const fx = cur === baseCur() ? 1 : (fxRate(cur) || 1);
+  const amt = round2(Number(r.amount) || 0);
+  const exp = {
+    id: uid(), date: dateISO, desc: r.name, amount: amt, catId: r.catId || null, accId: r.accId || null,
+    method: 'recurrente', itbis: !!r.itbis, note: r.note || '', currency: cur, fx: fx,
+    amountBase: round2(amt * fx), cuotas: 1, createdAt: Date.now(), recId: r.id
+  };
+  S.expenses.push(exp);
+  return exp;
+}
+
+/* registra los gastos fijos automáticos que ya vencieron (se llama al abrir la app) */
+function runRecurring() {
+  if (!Array.isArray(S.recurring) || !S.recurring.length) return 0;
+  const today = todayISO();
+  let created = 0;
+  S.recurring.forEach(r => {
+    if (!r.auto) return;
+    let guard = 0;
+    while (r.next && r.next <= today && guard < 60) {
+      createRecurringExpense(r, r.next);
+      r.next = addPeriodISO(r.next, r.every, r.unit);
+      created++; guard++;
+    }
+  });
+  if (created) saveState();
+  return created;
+}
+
+function runRecurringItem(id) {
+  const r = (S.recurring || []).find(x => x.id === id);
+  if (!r) return;
+  createRecurringExpense(r, r.next <= todayISO() ? r.next : todayISO());
+  r.next = addPeriodISO(r.next, r.every, r.unit);
+  saveState();
+  closeSheet();
+  UI.month = monthKey(todayISO());
+  render();
+  toast('Gasto «' + r.name + '» registrado');
+}
+
+function openRecurringSheet(id, preset) {
+  const r = id ? (S.recurring || []).find(x => x.id === id) : null;
+  const d = Object.assign({ name: '', amount: '', catId: '', accId: '', every: 1, unit: 'mes', next: todayISO(), auto: false, remind: true, itbis: false, note: '' }, r || {}, preset || {});
+  const payables = payableAccounts();
+  if (!d.accId || !payables.some(a => a.id === d.accId)) d.accId = (payables[0] || {}).id || '';
+  const cats = topCategories();
+  if (!d.catId && cats.length) d.catId = cats[0].id;
+
+  let html = sheetHead(r ? 'Editar gasto fijo' : 'Nuevo gasto fijo', 'Se repite solo: alquiler, colegio, suscripciones…');
+  html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="Ej.: Alquiler, Netflix, Colegio"></div>';
+  html += '<div class="field"><label>Monto (' + esc(curSymbol()) + ')</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol()) + '</span>' +
+    '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div></div>';
+  html += '<div class="field"><span class="flabel">Categoría</span><div class="chips scroll" data-group="cat">' +
+    cats.map(c => '<button type="button" class="chip' + (c.id === d.catId ? ' on' : '') + '" data-act="chip" data-group="cat" data-val="' + c.id + '" data-itbis="' + (c.itbis ? '1' : '') + '">' + c.emoji + ' ' + esc(c.name) + '</button>').join('') + '</div></div>';
+  html += '<div class="field"><div class="flabel">Cuenta con la que se paga</div><select class="input" data-fk="accId">' +
+    (payables.length ? payables.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>';
+  html += '<div class="row2"><div><div class="flabel">Se repite cada</div><input class="input" data-fk="every" type="number" inputmode="numeric" min="1" max="365" value="' + esc(String(Math.max(1, Number(d.every) || 1))) + '"></div>' +
+    '<div><div class="flabel">Periodo</div><div class="chips" data-group="runit">' + REC_UNITS.map(u => '<button type="button" class="chip' + (u.v === d.unit ? ' on' : '') + '" data-act="chip" data-group="runit" data-val="' + u.v + '" style="padding:7px 10px;font-size:13px">' + u.n + '</button>').join('') + '</div></div></div>';
+  html += '<div class="row2"><div><div class="flabel">Próxima fecha</div><input class="input" data-fk="next" type="date" value="' + esc(d.next || todayISO()) + '"></div>' +
+    '<div><div id="recEq" class="hint" style="margin:22px 0 0"></div></div></div>';
+  html += '<label class="check"><input type="checkbox" data-fk="auto"' + (d.auto ? ' checked' : '') + '><span>Registrarlo automáticamente cuando llegue la fecha</span></label>';
+  html += '<label class="check"><input type="checkbox" data-fk="remind"' + (d.remind !== false ? ' checked' : '') + '><span>Recordármelo en «Próximos pagos»</span></label>';
+  html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS</span></label>';
+  html += '<div class="field"><label>Nota (opcional)</label><input class="input" data-fk="note" type="text" value="' + esc(d.note || '') + '" placeholder="Ej.: contrato hasta diciembre"></div>';
+  html += '<div class="btn-row sheet-foot">' + (r ? '<button class="btn danger" data-act="deleteRec" data-id="' + r.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
+    '<button class="btn primary" data-act="saveRec" data-id="' + (r ? r.id : '') + '">' + (r ? 'Guardar' : 'Crear gasto fijo') + '</button></div>';
+  if (r) html += '<div style="text-align:center;padding-bottom:4px"><button class="link-btn" data-act="runRec" data-id="' + r.id + '">Registrarlo ahora como gasto</button></div>';
+  openSheet(html);
+  updRecEq();
+}
+
+function updRecEq() {
+  const box = document.getElementById('recEq');
+  if (!box) return;
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!sh) return;
+  const amt = PFParsers.parseAmount((sh.querySelector('[data-fk="amount"]') || {}).value || '') || 0;
+  const every = Math.max(1, Math.round(num((sh.querySelector('[data-fk="every"]') || {}).value) || 1));
+  const unitEl = sh.querySelector('.chip.on[data-group="runit"]');
+  const unit = unitEl ? unitEl.getAttribute('data-val') : 'mes';
+  if (amt > 0) box.innerHTML = 'Equivale a <b>' + money(recMonthlyEq(amt, every, unit), 0) + '</b> al mes';
+  else box.textContent = '';
+}
+
+function saveRecurringFromSheet(id) {
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!sh) return;
+  const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
+  const ck = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.checked : false; };
+  const name = v('name').trim();
+  const amount = PFParsers.parseAmount(v('amount'));
+  if (!name) { toast('Escribe un nombre'); return; }
+  if (amount === null || !(amount > 0)) { toast('Escribe un monto mayor que cero'); return; }
+  const catEl = sh.querySelector('.chip.on[data-group="cat"]');
+  const unitEl = sh.querySelector('.chip.on[data-group="runit"]');
+  const data = {
+    name: name.slice(0, 60), amount: round2(amount), catId: catEl ? catEl.getAttribute('data-val') : null,
+    accId: v('accId') || null, every: Math.max(1, Math.round(num(v('every')) || 1)), unit: unitEl ? unitEl.getAttribute('data-val') : 'mes',
+    next: v('next') || todayISO(), auto: ck('auto'), remind: ck('remind'), itbis: ck('itbis'), note: v('note').trim()
+  };
+  S.recurring = Array.isArray(S.recurring) ? S.recurring : [];
+  if (id) {
+    const r = S.recurring.find(x => x.id === id);
+    if (r) Object.assign(r, data); else S.recurring.push(Object.assign({ id: uid(), createdAt: Date.now() }, data));
+  } else {
+    S.recurring.push(Object.assign({ id: uid(), createdAt: Date.now() }, data));
+  }
+  saveState();
+  closeSheet();
+  render();
+  toast(id ? 'Gasto fijo actualizado' : 'Gasto fijo creado');
+}
+
+function deleteRecurring(id) {
+  const r = (S.recurring || []).find(x => x.id === id);
+  if (!r) return;
+  if (!confirm('¿Eliminar el gasto fijo «' + r.name + '»? Los gastos ya registrados se quedan.')) return;
+  S.recurring = S.recurring.filter(x => x.id !== id);
+  saveState();
+  closeSheet();
+  render();
+  toast('Gasto fijo eliminado');
+}
+
+function viewRecurrentes() {
+  const list = (S.recurring || []).slice().sort((a, b) => (a.next < b.next ? -1 : 1));
+  const monthEq = round2(list.reduce((a, r) => a + recMonthlyEq(r.amount, r.every, r.unit), 0));
+  const today = todayISO();
+  let html = vhead('Gastos fijos', { back: true, right: '<button class="icon-btn" data-act="openRec" aria-label="Nuevo gasto fijo">＋</button>' });
+  html += '<div class="vbody">';
+  if (!list.length) {
+    html += '<div class="card" style="margin-top:4px"><div class="empty"><div class="e-ico">🔁</div>' +
+      '<p>Registra tus gastos fijos: alquiler, colegio, luz, internet, suscripciones. Eliges cada cuánto se repiten (días, semanas, meses o años).</p>' +
+      '<p class="small" style="margin-top:-4px">La app te los puede registrar sola al llegar la fecha o solo recordártelos para que los registres tú.</p>' +
+      '<button class="btn primary sm" data-act="openRec">＋ Agregar el primero</button></div></div>';
+  } else {
+    html += '<div class="card"><div class="small">Fijos al mes (equivalente)</div>' +
+      '<div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' + money(monthEq, 0) + '</div>' +
+      '<div class="small" style="margin-top:4px">' + list.length + ' gasto' + (list.length === 1 ? '' : 's') + ' fijo' + (list.length === 1 ? '' : 's') + ' · al año ' + money(monthEq * 12, 0) + '</div></div>';
+    html += '<div class="rows" style="margin-top:12px">' + list.map(r => {
+      const due = r.next <= today;
+      const flags = [];
+      if (r.auto) flags.push('automático');
+      if (r.remind !== false) flags.push('me avisa');
+      const sub = recEveryLabel(r.every, r.unit) + ' · ' + (due ? 'toca registrarlo' : 'próximo ' + fmtDay(r.next)) + (flags.length ? ' · ' + flags.join(' · ') : '');
+      return '<button class="row wrap" data-act="openRec" data-id="' + r.id + '"><span class="ricon">' + catEmoji(r.catId) + '</span>' +
+        '<span class="rmain"><span class="rtitle">' + esc(r.name) + '</span><span class="rsub"' + (due ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(sub) + '</span></span>' +
+        '<span class="ramt">' + money(r.amount, 2) + '</span></button>';
+    }).join('') + '</div>';
+  }
+  html += '<p class="small" style="margin:14px 2px 0">Los gastos fijos automáticos se registran al abrir la app cuando ya llegó su fecha. Los demás quedan como pendientes en Inicio → Próximos pagos.</p>';
+  html += '</div>';
+  return html;
+}
+
+/* ============================================================
+   4. VENCIMIENTOS Y RECORDATORIOS
+   ============================================================ */
+function nextDueDate(day, fromISO) {
+  const d = Math.round(Number(day) || 0);
+  if (!d) return null;
+  const from = fromISO || todayISO();
+  let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7));
+  const dd = Math.min(Math.max(1, d), new Date(y, m, 0).getDate());
+  let iso = y + '-' + pad2(m) + '-' + pad2(dd);
+  if (iso < from) {
+    m += 1; if (m > 12) { m = 1; y += 1; }
+    const nd = Math.min(Math.max(1, d), new Date(y, m, 0).getDate());
+    iso = y + '-' + pad2(m) + '-' + pad2(nd);
+  }
+  return iso;
+}
+function daysBetween(fromISO, toISO) {
+  const a = new Date(fromISO + 'T00:00:00'), b = new Date(toISO + 'T00:00:00');
+  return Math.round((b - a) / 86400000);
+}
+function dueLabel(days) {
+  if (days === 0) return 'hoy';
+  if (days === 1) return 'mañana';
+  if (days === -1) return 'ayer';
+  if (days > 0) return 'en ' + days + ' días';
+  return 'hace ' + Math.abs(days) + ' días';
+}
+
+/* lista de próximos pagos (TC, préstamos, deudas personales y gastos fijos) */
+function dueItems(daysAhead) {
+  const today = todayISO();
+  const ahead = daysAhead === undefined ? 60 : daysAhead;
+  const out = [];
+  S.accounts.forEach(a => {
+    if (a.type === 'credito' && a.dueDay) {
+      const bal = accBalances(a);
+      const txt = Object.keys(bal).map(c => money(bal[c], 0, c)).join(' · ');
+      out.push({ kind: 'credito', icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · saldo ' + txt, date: nextDueDate(a.dueDay, today), amount: accBalance(a) });
+    }
+    if (a.type === 'prestamo' && a.dueDay && !a.loanId) {
+      out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: nextDueDate(a.dueDay, today), amount: Number(a.payment) || Number(a.balance) || 0 });
+    }
+    if (a.type === 'deuda' && a.dueDate) {
+      out.push({ kind: 'deuda', icon: '🤝', title: 'Deuda: ' + a.name, sub: (a.bank ? a.bank + ' · ' : '') + 'debo ' + money(a.balance, 0), date: a.dueDate, amount: Number(a.balance) || 0 });
+    }
+  });
+  S.loans.forEach(l => {
+    const acc = accForLoan(l.id);
+    const day = (acc && acc.dueDay) || Number(String(l.startDate || '').slice(8, 10)) || null;
+    if (!day) return;
+    const s = PFFin.loanSummary(l, today);
+    if (s.saldo <= 0) return;
+    const next = s.nextRow;
+    out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (next ? next.n : '') + ' de ' + l.months + ' · tabla de amortización', date: nextDueDate(day, today), amount: next ? next.cuota : 0 });
+  });
+  (S.recurring || []).forEach(r => {
+    if (r.remind === false) return;
+    out.push({ kind: 'fijo', icon: '🔁', title: r.name, sub: 'Gasto fijo · ' + recEveryLabel(r.every, r.unit), date: r.next, amount: Number(r.amount) || 0 });
+  });
+  return out
+    .filter(x => x.date && daysBetween(today, x.date) <= ahead && daysBetween(today, x.date) >= -400)
+    .map(x => Object.assign(x, { days: daysBetween(today, x.date) }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/* tarjeta de Inicio con los pagos más cercanos */
+function upcomingCard() {
+  if (S.settings.reminders === false) return '';
+  const ahead = Number(S.settings.remindDays) > 0 ? Number(S.settings.remindDays) : 5;
+  const items = dueItems(ahead);
+  if (!items.length) return '';
+  let html = '<div class="section-title"><h2>Próximos pagos</h2><button class="link-btn" data-act="go" data-view="vencimientos">Ver todos</button></div><div class="rows">';
+  items.slice(0, 4).forEach(it => {
+    const late = it.days < 0;
+    const when = dueLabel(it.days);
+    html += '<div class="row"><span class="ricon">' + it.icon + '</span>' +
+      '<span class="rmain"><span class="rtitle">' + esc(it.title) + '</span><span class="rsub"' + (late ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(when + ' · ' + fmtDay(it.date)) + '</span></span>' +
+      '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span></div>';
+  });
+  html += '</div>';
+  return html;
+}
+
+function viewVencimientos() {
+  const on = S.settings.reminders !== false;
+  const ahead = Number(S.settings.remindDays) > 0 ? Number(S.settings.remindDays) : 5;
+  const items = dueItems(60);
+  let html = vhead('Vencimientos', { back: true, right: '' });
+  html += '<div class="vbody">';
+  html += '<div class="card"><label class="check"><input type="checkbox" data-fk="reminders"' + (on ? ' checked' : '') + '><span><b>Recordarme los vencimientos</b> al abrir la app</span></label>' +
+    '<div class="row2" style="margin-top:8px"><div><div class="flabel">Avisarme con cuántos días</div><input class="input" data-fk="remindDays" type="number" inputmode="numeric" min="1" max="60" value="' + esc(String(ahead)) + '"></div><div></div></div>' +
+    '<div class="hint">Se revisan las fechas de pago de tus tarjetas (vencimiento del pago), los préstamos, las deudas personales con fecha y los gastos fijos con «recordármelo». La app no puede mandar avisos con la app cerrada; para eso descarga el calendario.</div></div>';
+
+  if (!items.length) {
+    html += '<div class="card" style="margin-top:12px"><div class="empty"><div class="e-ico">📅</div>' +
+      '<p>No hay pagos próximos en los próximos 60 días.</p>' +
+      '<p class="small" style="margin-top:-4px">Para que aparezcan, pon el «vencimiento del pago» en tus tarjetas, la «fecha de pago» en préstamos y la fecha en las deudas personales.</p>' +
+      '<button class="btn sm" data-act="go" data-view="cuentas">Ir a Cuentas</button></div></div>';
+  } else {
+    html += '<div class="rows" style="margin-top:12px">' + items.map(it => {
+      const late = it.days < 0;
+      return '<div class="row wrap"><span class="ricon">' + it.icon + '</span>' +
+        '<span class="rmain"><span class="rtitle">' + esc(it.title) + '</span>' +
+        '<span class="rsub"' + (late ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(fmtDay(it.date, true) + ' · ' + dueLabel(it.days) + (it.sub ? ' · ' + it.sub : '')) + '</span></span>' +
+        '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span></div>';
+    }).join('') + '</div>';
+    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="icsDue">📅 Añadir al Calendario (.ics)</button></div>';
+    html += '<p class="small" style="margin:10px 2px 0">Descarga un archivo con los vencimientos y una alerta 2 días antes y el mismo día; al abrirlo, el Calendario del iPhone te ofrece agregarlos.</p>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function icsEsc(s) { return String(s === null || s === undefined ? '' : s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+function icsDay(iso) { return String(iso).replace(/-/g, ''); }
+function exportDueIcs() {
+  const items = dueItems(120);
+  if (!items.length) { toast('No hay pagos próximos para el calendario'); return; }
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Presupuesto Familiar//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  items.forEach((it, i) => {
+    const amt = it.amount ? ' — ' + money(it.amount, 0) : '';
+    L.push('BEGIN:VEVENT');
+    L.push('UID:pf-' + it.kind + '-' + i + '@presupuesto-familiar');
+    L.push('DTSTAMP:' + stamp);
+    L.push('DTSTART;VALUE=DATE:' + icsDay(it.date));
+    L.push('DTEND;VALUE=DATE:' + icsDay(isoAddDays(it.date, 1)));
+    L.push('SUMMARY:' + icsEsc('💸 ' + it.title + amt));
+    if (it.sub) L.push('DESCRIPTION:' + icsEsc(it.sub));
+    L.push('BEGIN:VALARM', 'TRIGGER:-P2D', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(it.title), 'END:VALARM');
+    L.push('BEGIN:VALARM', 'TRIGGER:PT0S', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(it.title), 'END:VALARM');
+    L.push('END:VEVENT');
+  });
+  L.push('END:VCALENDAR');
+  downloadFile('vencimientos-presupuesto.ics', L.join('\r\n'), 'text/calendar;charset=utf-8');
+  toast('Calendario descargado: ábrelo para agregar los avisos');
+}

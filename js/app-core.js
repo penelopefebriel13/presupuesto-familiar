@@ -2,7 +2,7 @@
 'use strict';
 
 const LS_KEY = 'pf_v_1';
-const BUILD = 'pf-v8';   // versión publicada (debe coincidir con CACHE en sw.js)
+const BUILD = 'pf-v9';   // versión publicada (debe coincidir con CACHE en sw.js)
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.08a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>',
@@ -91,13 +91,15 @@ function defaultState() {
   ];
   return {
     v: 1,
-    settings: { currency: 'DOP', fx: { USD: 60, EUR: 65 }, scale: '2026', brackets: null, itbis: 18, afp: 2.87, sfs: 3.04, salaryMode: 'tss' },
+    settings: { currency: 'DOP', fx: { USD: 60, EUR: 65 }, scale: '2026', brackets: null, itbis: 18, afp: 2.87, sfs: 3.04, salaryMode: 'tss', reminders: true, remindDays: 5 },
     categories: cats.map(c => ({ id: uid(), name: c[0], emoji: c[1], budget: null, itbis: /Supermercado|Comida|Entretenimiento|Hogar/.test(c[0]) })),
     accounts: [
       { id: uid(), name: 'Efectivo', type: 'efectivo', bank: '', last4: '', balance: null }
     ],
     expenses: [],
-    loans: []
+    loans: [],
+    transfers: [],
+    recurring: []
   };
 }
 
@@ -137,6 +139,8 @@ function loadState() {
     return true;
   });
   st.loans = Array.isArray(st.loans) ? st.loans : [];
+  st.transfers = Array.isArray(st.transfers) ? st.transfers : [];
+  st.recurring = Array.isArray(st.recurring) ? st.recurring : [];
   return st;
 }
 function saveState() {
@@ -296,6 +300,9 @@ function render() {
     case 'importar': html = viewImportar(); break;
     case 'applepay': html = viewApplePay(); break;
     case 'respaldo': html = viewRespaldo(); break;
+    case 'transferencias': html = viewTransferencias(); break;
+    case 'recurrentes': html = viewRecurrentes(); break;
+    case 'vencimientos': html = viewVencimientos(); break;
     default: html = viewInicio();
   }
   el.innerHTML = html;
@@ -314,6 +321,7 @@ function expenseRow(e) {
   if (acc) parts.push(acc.name);
   if (e.method === 'applepay') parts.push('Apple Pay');
   if (e.method === 'importado') parts.push('Importado');
+  if (e.method === 'recurrente') parts.push('🔁 Fijo');
   if (Number(e.cuotas) > 1) parts.push('a ' + e.cuotas + ' cuotas');
   return '<button class="row" data-act="openExpense" data-id="' + e.id + '">' +
     '<span class="ricon">' + catEmoji(e.catId) + '</span>' +
@@ -397,13 +405,20 @@ function viewInicio() {
     '<button class="btn soft" data-act="newApplePay"> Apple Pay</button>' +
     '</div>';
   html += '<div class="btn-row" style="margin-top:10px"><button class="btn block" data-act="go" data-view="importar">⇪ Importar estado de cuenta</button></div>';
+  html += '<div class="btn-row" style="margin-top:10px">' +
+    '<button class="btn" data-act="go" data-view="transferencias">⇄ Transferir o pagar</button>' +
+    '<button class="btn" data-act="go" data-view="recurrentes">🔁 Gastos fijos</button>' +
+    '</div>';
 
   // reporte semanal
   const wS = weekStartOf(today), wE = isoAddDays(wS, 6);
   const wTotal = round2(S.expenses.filter(e => e.date >= wS && e.date <= wE).reduce((a, e) => a + amtBase(e), 0));
   html += '<button class="card tight" style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;text-align:left" data-act="go" data-view="reporte">' +
-    '<span><span class="rtitle">📊 Reporte de la semana</span><br><span class="rsub">' + fmtDay(wS) + ' – ' + fmtDay(wE) + ' · por categoría, listo para correo</span></span>' +
+    '<span style="flex:1;min-width:0"><span class="rtitle">📊 Reporte de la semana</span><br><span class="rsub">' + fmtDay(wS) + ' – ' + fmtDay(wE) + ' · por categoría, listo para correo</span></span>' +
     '<span class="ramt">' + money(wTotal, 0) + '</span></button>';
+
+  // próximos pagos (recordatorios de vencimientos)
+  if (typeof upcomingCard === 'function') html += upcomingCard();
 
   // por categoría
   html += '<div class="section-title"><h2>Por categoría</h2><button class="link-btn" data-act="go" data-view="categorias">Editar</button></div>';
@@ -428,7 +443,7 @@ function viewInicio() {
 
   // préstamos del mes
   if (loanRows.length) {
-    html += '<div class="section-title"><h2>Cuotas de préstamos · ' + esc(MONTHS[Number(k.slice(5, 7)) - 1]) + '</h2><button class="link-btn" data-act="tab" data-view="prestamos">Ver</button></div><div class="rows">';
+    html += '<div class="section-title"><h2>Cuotas de préstamos · ' + esc(MONTHS[Number(k.slice(5, 7)) - 1]) + '</h2><button class="link-btn" data-act="go" data-view="cuentas">Ver</button></div><div class="rows">';
     loanRows.slice(0, 4).forEach(x => {
       const sub = 'Cuota ' + x.r.n + ' de ' + x.l.months + ' · ' + fmtDay(x.r.date) + (x.r.extra > 0 ? ' · abono ' + m0(x.r.extra) : '');
       html += '<button class="row" data-act="openLoan" data-id="' + x.l.id + '">' +
@@ -451,7 +466,7 @@ function viewInicio() {
 
 /* ---------- Gastos: explorador con filtros ---------- */
 const GROUP_LABEL = { date: 'Día del gasto', cat: 'Categoría', acc: 'Tarjeta o cuenta', created: 'Fecha de registro', method: 'Forma de pago' };
-const METHOD_LABEL = { manual: '📝 Manual', applepay: ' Apple Pay', importado: '⇪ Importado' };
+const METHOD_LABEL = { manual: '📝 Manual', applepay: ' Apple Pay', importado: '⇪ Importado', recurrente: '🔁 Fijo' };
 
 function tsToISO(ts) {
   const d = new Date(Number(ts) || 0);
@@ -650,7 +665,7 @@ function openFilterSheet() {
     '</div></div>';
 
   html += '<div class="field"><span class="flabel">Forma de pago</span><div class="chips" data-group="fmethod">' +
-    [['all', 'Todas'], ['manual', 'Manual'], ['applepay', 'Apple Pay'], ['importado', 'Importado']].map(m =>
+    [['all', 'Todas'], ['manual', 'Manual'], ['applepay', 'Apple Pay'], ['importado', 'Importado'], ['recurrente', 'Fijo']].map(m =>
       '<button type="button" class="chip' + ((f.method || 'all') === m[0] ? ' on' : '') + '" data-act="chip" data-group="fmethod" data-val="' + m[0] + '">' + m[1] + '</button>').join('') +
     '</div></div>';
 
