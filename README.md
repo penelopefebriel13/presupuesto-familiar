@@ -5,8 +5,9 @@ App web instalable en el iPhone (PWA) para manejar el presupuesto y los gastos d
 ## Qué hace
 
 - **Inicio**: gasto del mes contra el presupuesto, promedio diario, proyección de cierre, gasto por categoría, cuotas de préstamos del mes y últimos movimientos.
-- **Gastos**: registro manual (monto, fecha, comercio, categoría, cuenta/tarjeta, ITBIS, nota), búsqueda, filtros por categoría y mes, agrupado por día, edición y eliminación.
-- **Apple Pay**: hoja de registro rápido y automatización con Atajos («Transacción» → «Abrir URL» con `?ap=Importe&c=Comercio`). La app abre el gasto precargado con la cuenta Apple Pay.
+- **Gastos (explorador con filtros)**: registro manual (monto, fecha, comercio, categoría, cuenta/tarjeta, ITBIS, nota). Filtros por **categoría**, **tarjeta o cuenta usada**, **fecha del gasto**, **fecha de registro** (cuándo se anotó), **forma de pago** (manual, Apple Pay, importado) y texto; agrupación de la lista por día del gasto, categoría, tarjeta, fecha de registro o forma de pago; total y desglose por categoría y tarjeta; exportar a CSV lo filtrado.
+- **Apple Pay (registro automático)**: Apple Pay no es una cuenta: es la forma de pagar con sus tarjetas. Una automatización de Atajos («Transacción» → «Abrir URL» con `?ap=Importe&c=Comercio&t=Tarjeta`) abre la app y el gasto **queda registrado solo** en la tarjeta correcta (se reconoce por los últimos 4 dígitos o por el nombre), con la categoría sugerida según el comercio. Abajo aparece un aviso para cambiar la categoría o deshacerlo. Con `&rev=1` abre el formulario para revisar antes de guardar. Deduplica si el mismo pago llega dos veces.
+- **Cuentas y patrimonio**: tarjetas de crédito (banco, últimos 4, límite, deuda, día de corte y de pago), cuentas corrientes y de ahorro (banco, últimos 4, saldo), efectivo, préstamos (saldo, tasa, plazo, cuota; se vinculan a la tabla de amortización y el saldo sale de ella) e inversiones (institución, instrumento, monto invertido, valor actual, tasa, vencimiento y ganancia). Resumen de patrimonio neto = disponible + inversiones − deudas. Los préstamos creados en la pestaña Préstamos se agregan solos como cuenta.
 - **Importar estado de cuenta**: OFX/QFX, CSV (con mapeo de columnas y orden de fecha) o texto pegado; detecta duplicados, ignora abonos/pagos y sugiere categoría por comercio.
 - **Categorías y presupuestos**: 18 categorías básicas, creación de categorías propias (también con «＋ Nueva» desde el formulario de gasto) y tope mensual por categoría.
 - **Reporte semanal**: semana de lunes a domingo; total, comparación con la semana anterior, por categoría con porcentajes, día más alto, presupuesto del mes, últimas 4 semanas. Botones para **enviar por correo** (abre la app de correo con asunto y texto), copiar, compartir o descargar CSV.
@@ -24,7 +25,8 @@ sw.js                  service worker: caché sin conexión
 js/finance.js          préstamos (tabla de amortización), ISR e ITBIS — funciones puras
 js/parsers.js          lectura de OFX/QFX, CSV y texto — funciones puras
 js/app-core.js         estado local, navegación, Inicio y Gastos
-js/app-expense.js      formulario de gasto, Apple Pay, categorías, cuentas
+js/app-expense.js      formulario de gasto, Apple Pay, categorías
+js/app-accounts.js     cuentas, tarjetas, préstamos, inversiones y patrimonio
 js/app-loans.js        préstamos y edición por cuota
 js/app-tax.js          impuestos
 js/app-import.js       importación de estados de cuenta
@@ -45,5 +47,5 @@ Al cambiar archivos, subir también `sw.js` con el nombre de caché siguiente (`
 
 ## Atajos del iPhone
 
-- **Apple Pay**: Atajos → Automatización → ＋ → Transacción (Compra, tus tarjetas) → acción «Abrir URL» → `https://<usuario>.github.io/presupuesto-familiar/?ap=Importe&c=Comercio`, insertando las variables Importe y Comercio de la transacción.
+- **Apple Pay**: Atajos → Automatización → ＋ → Transacción (Compra, tus tarjetas) → acción «Abrir URL» → `https://<usuario>.github.io/presupuesto-familiar/?ap=Importe&c=Comercio&t=Tarjeta`, insertando las variables Importe, Comercio y Tarjeta de la transacción. El gasto se registra solo; la tarjeta se reconoce por los últimos 4 dígitos o el nombre, y si no, se usa la tarjeta elegida en Ajustes → Apple Pay.
 - **Reporte semanal**: Atajos → Automatización → Día y hora (lunes 8:00) → «Abrir URL» → `…?v=reporte`.

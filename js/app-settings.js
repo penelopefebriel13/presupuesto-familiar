@@ -9,9 +9,9 @@ function viewAjustes() {
   html += '<div class="rows">' +
     '<button class="row" data-act="go" data-view="reporte"><span class="ricon">📊</span><span class="rmain"><span class="rtitle">Reporte semanal</span><span class="rsub">Gastos por categoría, listo para correo</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="categorias"><span class="ricon">🗂️</span><span class="rmain"><span class="rtitle">Categorías y presupuestos</span><span class="rsub">Básicas + las tuyas · topes mensuales</span></span><span style="color:var(--muted)">›</span></button>' +
-    '<button class="row" data-act="go" data-view="cuentas"><span class="ricon">💳</span><span class="rmain"><span class="rtitle">Cuentas y tarjetas</span><span class="rsub">' + S.accounts.length + ' cuenta' + (S.accounts.length === 1 ? '' : 's') + ' registrada' + (S.accounts.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="cuentas"><span class="ricon">🏦</span><span class="rmain"><span class="rtitle">Cuentas y patrimonio</span><span class="rsub">Tarjetas, cuentas, préstamos e inversiones</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="importar"><span class="ricon">⇪</span><span class="rmain"><span class="rtitle">Importar estado de cuenta</span><span class="rsub">OFX, QFX, CSV o texto pegado</span></span><span style="color:var(--muted)">›</span></button>' +
-    '<button class="row" data-act="go" data-view="applepay"><span class="ricon">📲</span><span class="rmain"><span class="rtitle">Apple Pay</span><span class="rsub">Automatización con Atajos</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="applepay"><span class="ricon">📲</span><span class="rmain"><span class="rtitle">Apple Pay</span><span class="rsub">Registro automático al pagar con el iPhone</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="respaldo"><span class="ricon">💾</span><span class="rmain"><span class="rtitle">Respaldo y datos</span><span class="rsub">' + total + ' gasto' + (total === 1 ? '' : 's') + ' · ' + S.loans.length + ' préstamo' + (S.loans.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
     '</div>';
 
@@ -33,38 +33,78 @@ function apBaseUrl() {
   if (location.protocol === 'http:' || location.protocol === 'https:') return location.origin + location.pathname;
   return 'https://SU-DIRECCION/';
 }
-function apTemplate() { return apBaseUrl() + '?ap=Importe&c=Comercio'; }
-function apExample() { return apBaseUrl() + '?ap=1250.00&c=Supermercado%20Bravo'; }
+function apTemplate() { return apBaseUrl() + '?ap=Importe&c=Comercio&t=Tarjeta'; }
+function apExample() {
+  const m = matchCardAccount('');
+  return apBaseUrl() + '?ap=1250.00&c=Supermercado%20Bravo&t=' + encodeURIComponent(m.acc ? m.acc.name : 'Visa Popular');
+}
 
 function viewApplePay() {
+  const cards = payableAccounts();
+  const def = S.settings.apCardId ? accById(S.settings.apCardId) : null;
+  const last = S.expenses.filter(e => e.method === 'applepay').slice(-1)[0];
+
   let html = vhead('Apple Pay', { back: true, right: '' });
   html += '<div class="vbody">';
-  html += '<div class="card"><h2 style="font-size:17px">Registrar lo que pagas con Apple Pay</h2>' +
-    '<div class="small" style="margin-top:4px">Apple no deja que una app lea las compras de la billetera. El puente es una automatización de <b>Atajos</b>: cada vez que pagas con Apple Pay, el iPhone abre esta app con el monto y el comercio ya escritos y solo confirmas la categoría.</div>' +
+  html += '<div class="card"><h2 style="font-size:17px">Registro automático al pagar con el iPhone</h2>' +
+    '<div class="small" style="margin-top:4px">Apple Pay es la forma de pagar con sus tarjetas desde el teléfono. Cuando paga así, el iPhone no avisa a las apps, pero una automatización de <b>Atajos</b> puede abrir esta app con el monto, el comercio y la tarjeta: el gasto queda <b>registrado solo</b>, en la tarjeta correcta y con la categoría sugerida.</div>' +
     '<ol class="steps">' +
     '<li>Abre <b>Atajos</b> → pestaña <b>Automatización</b> → <b>＋</b> → busca <b>Transacción</b> (en algunas versiones aparece como «Apple Pay» o dentro de «Notificación»).</li>' +
-    '<li>Elige <b>Mis tarjetas</b> (o «Cualquier tarjeta») y el tipo <b>Compra</b>. Deja <b>Ejecutar inmediatamente</b>.</li>' +
+    '<li>Elige <b>Mis tarjetas</b> (o «Cualquier tarjeta») y el tipo <b>Compra</b>. Deja <b>Ejecutar inmediatamente</b>; si eliges «Preguntar al ejecutar», tendrás que tocar la notificación antes.</li>' +
     '<li>Agrega la acción <b>Abrir URL</b> y pega esta dirección:</li>' +
     '</ol>' +
     '<div class="urlbox"><code>' + esc(apTemplate()) + '</code></div>' +
     '<ol class="steps" start="4">' +
-    '<li>En la URL toca la palabra <b>Importe</b>, bórrala y en su lugar inserta la variable <b>Importe</b> (o Monto) de la transacción: en el teclado de Atajos toca «Variable…» y elige «Importe» o «Detalles de la transacción». Haz lo mismo con la palabra <b>Comercio</b> usando la variable <b>Comercio</b>. La URL debe quedar con la forma <code>?ap=[Importe]&amp;c=[Comercio]</code>.</li>' +
-    '<li>Guarda. La próxima compra con Apple Pay abrirá esta app con el gasto listo: revisa la categoría y toca <b>Guardar gasto</b>.</li>' +
+    '<li>En la URL toca la palabra <b>Importe</b>, bórrala e inserta la variable <b>Importe</b> (o Monto) de la transacción con el teclado «Variable…». Lo mismo con <b>Comercio</b> → variable <b>Comercio</b>, y con <b>Tarjeta</b> → variable <b>Tarjeta</b>.</li>' +
+    '<li>Guarda. La próxima compra con Apple Pay abre esta app y el gasto ya está registrado: abajo aparece un aviso con el monto, el comercio, la categoría y la tarjeta, con botones para cambiar la categoría o deshacerlo.</li>' +
     '</ol>' +
-    '<div class="help">Si tu versión de iOS no muestra la automatización de Transacción, o prefieres no configurarla, usa el botón <b>Apple Pay</b> en Inicio: dos toques y queda el gasto registrado con la cuenta «Apple Pay».</div>' +
+    '<div class="help">Si prefiere revisar antes de guardar, agregue <code>&amp;rev=1</code> al final de la dirección: la app abre el formulario con los datos puestos en vez de guardar directo.</div>' +
     '</div>';
 
-  html += '<div class="card" style="margin-top:12px"><b>Probar ahora</b>' +
-    '<div class="small" style="margin-top:4px">Así se verá la app cuando la abra el Atajo, con un monto y un comercio de ejemplo.</div>' +
-    '<div class="btn-row"><button class="btn sm" data-act="copyAP">Copiar dirección</button><button class="btn primary sm" data-act="testApplePay">Abrir pantalla de prueba</button></div>' +
-    '<div class="small" style="margin-top:10px">Formato de la dirección: <code>?ap=</code> (monto) y <code>c=</code> (comercio, opcional). Ejemplo: <code>' + esc(apExample()) + '</code></div></div>';
+  html += '<div class="card" style="margin-top:12px"><b>Tarjeta para los pagos de Apple Pay</b>' +
+    '<div class="small" style="margin-top:4px">Si el Atajo manda la tarjeta, la app la reconoce sola: primero por los últimos 4 dígitos y luego por el nombre. La de abajo se usa cuando no hay coincidencia o cuando el Atajo no manda tarjeta:</div>' +
+    (cards.length
+      ? '<div class="chips" data-group="apcard" style="margin-top:10px">' +
+        '<button type="button" class="chip' + (!def ? ' on' : '') + '" data-act="chip" data-group="apcard" data-val="">Automática</button>' +
+        cards.map(a => '<button type="button" class="chip' + (def && def.id === a.id ? ' on' : '') + '" data-act="chip" data-group="apcard" data-val="' + a.id + '">' + accIcon(a) + ' ' + esc(a.name) + (a.last4 ? ' ••••' + esc(a.last4) : '') + '</button>').join('') +
+        '</div>'
+      : '<div class="btn-row" style="margin-top:10px"><button class="btn primary sm block" data-act="openAcc">＋ Agregar mi tarjeta de crédito</button></div>') +
+    '<div class="small" style="margin-top:10px">' + (last ? 'Último pago registrado con Apple Pay: ' + esc(last.desc) + ' · ' + money(last.amount) + ' · ' + fmtDay(last.date) + ' → ' + esc((accById(last.accId) || {}).name || 'sin tarjeta') : 'Aún no hay pagos registrados con Apple Pay.') + '</div>' +
+    '</div>';
 
-  html += '<div class="card" style="margin-top:12px"><b>Cómo trabaja por detrás</b>' +
-    '<ul class="steps"><li>Cada pago con Apple Pay dispara la automatización; el iPhone abre la app instalada (o Safari si aún no la instalaste).</li>' +
-    '<li>La app lee el monto y el comercio, elige la cuenta «Apple Pay» y abre la hoja de registro.</li>' +
-    '<li>Al guardar, ese gasto entra al presupuesto del mes con la etiqueta Apple Pay; no se puede duplicar por accidente porque la hoja exige confirmación.</li></ul></div>';
+  html += '<div class="card" style="margin-top:12px"><b>Probar con un ejemplo</b>' +
+    '<div class="small" style="margin-top:4px">Abre el formulario como si el Atajo hubiera mandado un pago de RD$1,250 en «Supermercado Bravo». No se guarda nada hasta que toques Guardar.</div>' +
+    '<div class="btn-row"><button class="btn sm" data-act="copyAP">Copiar dirección</button><button class="btn primary sm" data-act="testApplePay">Probar con un ejemplo</button></div>' +
+    '<div class="small" style="margin-top:10px">Dirección de ejemplo: <code>' + esc(apExample()) + '</code></div></div>';
+
+  html += '<div class="card" style="margin-top:12px"><b>Qué hace la app con el enlace</b>' +
+    '<ul class="steps"><li>Lee <code>ap</code> (monto), <code>c</code> (comercio) y <code>t</code> (tarjeta).</li>' +
+    '<li>Busca la tarjeta por los últimos 4 dígitos y por el nombre; si no encuentra, usa la tarjeta elegida arriba.</li>' +
+    '<li>Sugiere la categoría según el comercio (supermercado, farmacia, gasolina, colegio…) y marca el ITBIS si la categoría lo lleva.</li>' +
+    '<li>Registra el gasto del día con la etiqueta Apple Pay y lo deja corregir o deshacer desde el aviso.</li>' +
+    '<li>Si el mismo pago llega dos veces en menos de 2 minutos, no lo duplica.</li></ul></div>';
   html += '</div>';
   return html;
+}
+
+/* aviso de "gasto registrado" que queda abajo hasta que se cierre */
+function showApplePayBanner(exp, warn) {
+  const box = document.getElementById('apBanner');
+  if (!box) return;
+  const acc = accById(exp.accId);
+  box.innerHTML = '<div class="apb">' +
+    '<div class="apb-head"><b>✅ Gasto registrado con Apple Pay</b><button class="x" data-act="apDismiss" aria-label="Cerrar">✕</button></div>' +
+    '<div class="apb-amt">' + money(exp.amount) + '</div>' +
+    '<div class="rtitle" style="white-space:normal">' + esc(exp.desc) + '</div>' +
+    '<div class="rsub">' + catEmoji(exp.catId) + ' ' + esc(catName(exp.catId)) + ' · ' + (acc ? esc(acc.name) : 'sin tarjeta') + ' · ' + fmtDay(exp.date) + '</div>' +
+    (warn ? '<div class="help" style="margin-top:8px;background:var(--warn-soft);color:var(--warn)">⚠ ' + esc(warn) + '</div>' : '') +
+    '<div class="btn-row" style="margin-top:10px"><button class="btn sm" data-act="apEdit" data-id="' + exp.id + '">Cambiar categoría</button><button class="btn sm danger" data-act="apUndo" data-id="' + exp.id + '">Deshacer</button></div>' +
+    '</div>';
+  box.classList.add('show');
+}
+function apDismiss() {
+  const box = document.getElementById('apBanner');
+  if (box) { box.classList.remove('show'); box.innerHTML = ''; }
 }
 
 /* ---------- Respaldo ---------- */
@@ -180,7 +220,7 @@ document.addEventListener('click', function (ev) {
     case 'back': back(); break;
     case 'closeSheet': closeSheet(); break;
     case 'backdrop': if (ev.target === el) closeSheet(); break;
-    case 'month': UI.month = shiftMonth(UI.month, Number(el.getAttribute('data-d'))); render(); break;
+    case 'month': UI.filter.from = ''; UI.filter.to = ''; UI.month = shiftMonth(UI.month, Number(el.getAttribute('data-d'))); render(); break;
     case 'newExpense': openExpenseSheet(null); break;
     case 'newApplePay': openApplePaySheet(); break;
     case 'openExpense': openExpenseSheet(el.getAttribute('data-id')); break;
@@ -188,7 +228,18 @@ document.addEventListener('click', function (ev) {
     case 'saveExpenseAnother': saveExpenseFromSheet('', true); break;
     case 'deleteExpense': deleteExpense(el.getAttribute('data-id')); break;
     case 'toggleAllMonths': UI.allMonths = !UI.allMonths; render(); break;
-    case 'filterCat': UI.cat = el.getAttribute('data-val'); render(); break;
+    case 'quickCat': UI.filter.cats = el.getAttribute('data-val') ? [el.getAttribute('data-val')] : []; render(); break;
+    case 'quickAcc': UI.filter.accs = el.getAttribute('data-val') ? [el.getAttribute('data-val')] : []; render(); break;
+    case 'openFilters': openFilterSheet(); break;
+    case 'applyFilters': applyFiltersFromSheet(); break;
+    case 'clearFilters': UI.filter = emptyFilter(); closeSheet(); render(); toast('Filtros limpios'); break;
+    case 'mchip': el.classList.toggle('on'); break;
+    case 'fpreset': filterPreset(el.getAttribute('data-kind'), el.getAttribute('data-val')); break;
+    case 'exportFilteredCsv': exportFilteredCsv(); break;
+    case 'apDismiss': apDismiss(); break;
+    case 'apEdit': { const id = el.getAttribute('data-id'); apDismiss(); openExpenseSheet(id); break; }
+    case 'apUndo': { const id = el.getAttribute('data-id'); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
+    case 'openLoanGo': closeSheet(); openLoan(el.getAttribute('data-id')); break;
     case 'chip': {
       const group = el.getAttribute('data-group');
       const val = el.getAttribute('data-val');
@@ -204,6 +255,8 @@ document.addEventListener('click', function (ev) {
       }
       if (group === 'method') updateLoanPreview();
       if (group === 'scope') updateRowPreview();
+      if (group === 'atype') changeAccType(val);
+      if (group === 'apcard') { S.settings.apCardId = val || null; saveState(); render(); }
       break;
     }
     case 'pickEmoji': {
@@ -260,7 +313,7 @@ document.addEventListener('input', function (ev) {
   const fk = t.getAttribute && t.getAttribute('data-fk');
   if (!fk) return;
   if (fk === 'search') {
-    UI.q = t.value;
+    UI.filter.q = t.value;
     const g = document.getElementById('glist');
     if (g) g.innerHTML = gastosListHtml();
     return;
@@ -343,15 +396,17 @@ document.addEventListener('change', function (ev) {
   if (document.getElementById('rowPreview')) updateRowPreview();
 });
 
-/* ---------- enlaces de Apple Pay (?ap=monto&c=comercio) ---------- */
+/* ---------- enlaces de Apple Pay (?ap=monto&c=comercio&t=tarjeta) y ?v=vista ---------- */
 function handleDeepLink() {
-  let ap = null, c = null, v = null;
+  let ap = null, c = null, card = null, v = null, rev = null;
   try {
     const q = new URLSearchParams(location.search);
-    ap = q.get('ap'); c = q.get('c'); v = q.get('v');
+    ap = q.get('ap'); c = q.get('c'); v = q.get('v'); rev = q.get('rev');
+    card = q.get('t') || q.get('tarjeta') || q.get('card');
     if (!ap && location.hash && location.hash.indexOf('ap=') >= 0) {
       const hp = new URLSearchParams(location.hash.replace(/^#/, ''));
-      ap = hp.get('ap'); c = hp.get('c'); v = v || hp.get('v');
+      ap = hp.get('ap'); c = hp.get('c'); v = v || hp.get('v'); rev = rev || hp.get('rev');
+      card = card || hp.get('t') || hp.get('tarjeta') || hp.get('card');
     }
   } catch (e) { }
   if (v && ['reporte', 'inicio', 'gastos', 'prestamos', 'impuestos', 'importar', 'applepay', 'ajustes', 'categorias', 'cuentas', 'respaldo'].indexOf(v) >= 0) {
@@ -360,10 +415,14 @@ function handleDeepLink() {
   if (ap) {
     const amt = PFParsers.parseAmount(ap);
     if (amt !== null && amt > 0) {
-      setTimeout(function () { openApplePaySheet({ amount: amt, desc: c || '', focusAmount: false }); }, 350);
+      if (rev === '1') {
+        setTimeout(function () { openApplePaySheet({ amount: amt, desc: c || '', card: card || '', focusAmount: false }); }, 350);
+      } else {
+        setTimeout(function () { autoRegisterApplePay({ amount: amt, merchant: c || '', card: card || '' }); }, 250);
+      }
     }
   }
-  if (ap || c || v) { try { history.replaceState(null, '', location.pathname); } catch (e) { } }
+  if (ap || c || v || card || rev) { try { history.replaceState(null, '', location.pathname); } catch (e) { } }
 }
 
 /* ---------- inicio ---------- */

@@ -35,7 +35,7 @@ function newImpState() {
   return {
     step: 'input', raw: '', fileName: '', kind: '', error: '',
     rows: [], headerIdx: 0, map: {}, order: 'dmy', invert: false,
-    accountId: (S.accounts[0] || {}).id || null,
+    accountId: ((statementAccounts()[0] || payableAccounts()[0]) || {}).id || null,
     txns: [], credits: 0, bulkCat: ''
   };
 }
@@ -155,7 +155,7 @@ function viewImportar() {
       '<h2 style="font-size:17px">Sube tu estado de cuenta</h2>' +
       '<div class="small" style="margin-top:4px">Descarga el archivo desde la banca en línea (CSV, OFX o QFX) y elígelo aquí. Los movimientos que ya importaste no se duplican.</div>' +
       '<div class="field"><label>¿De qué tarjeta o cuenta es?</label><select class="input" data-fk="impAcc">' +
-      S.accounts.map(a => '<option value="' + a.id + '"' + (a.id === st.accountId ? ' selected' : '') + '>' + esc(a.name) + (a.last4 ? ' •••• ' + esc(a.last4) : '') + '</option>').join('') +
+      statementAccounts().map(a => '<option value="' + a.id + '"' + (a.id === st.accountId ? ' selected' : '') + '>' + esc(a.name) + (a.last4 ? ' •••• ' + esc(a.last4) : '') + '</option>').join('') +
       '</select><div class="hint">Si no está la tarjeta, agrégala primero en Ajustes → Cuentas y tarjetas.</div></div>' +
       '<div class="field"><label>Archivo</label><input class="input" type="file" data-fk="impFile" accept=".csv,.txt,.ofx,.qfx,text/csv,text/plain,application/x-ofx"></div>' +
       '<div class="field"><label>O pega el texto</label><textarea class="input" data-fk="impPaste" rows="5" placeholder="15/01/2026  SUPERMERCADO BRAVO  1,250.00&#10;16/01/2026  COLMADO LA ESQUINA  450.00"></textarea>' +
@@ -199,7 +199,7 @@ function viewImportar() {
       '<div class="small" style="margin-top:8px">' + (dups ? dups + ' ya estaban registrados o vienen repetidos (desmarcados). ' : '') +
       (imp.credits ? imp.credits + ' abonos o pagos ignorados. ' : '') + 'Revisa, asigna categorías y toca «Importar».</div>' +
       '<div class="field"><label>Cuenta / tarjeta</label><select class="input" data-fk="impAcc">' +
-      S.accounts.map(a => '<option value="' + a.id + '"' + (a.id === imp.accountId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') + '</select></div>' +
+      statementAccounts().map(a => '<option value="' + a.id + '"' + (a.id === imp.accountId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') + '</select></div>' +
       '<div class="field"><label>Categoría para los seleccionados</label><select class="input" data-fk="impBulkCat"><option value="">— elegir —</option>' +
       S.categories.map(c => '<option value="' + c.id + '">' + c.emoji + ' ' + esc(c.name) + '</option>').join('') + '</select></div>' +
       '</div>';
@@ -233,7 +233,7 @@ function impCommit() {
   if (accSel) imp.accountId = accSel.value;
   const picked = imp.txns.filter(t => t.include);
   if (!picked.length) { toast('No hay movimientos seleccionados'); return; }
-  const accId = imp.accountId || (S.accounts[0] || {}).id || null;
+  const accId = imp.accountId || ((statementAccounts()[0] || payableAccounts()[0]) || {}).id || null;
   picked.forEach(t => {
     S.expenses.push({ id: uid(), date: t.date, desc: t.desc, amount: t.amount, catId: t.catId, accId: accId, method: 'importado', itbis: false, note: imp.fileName ? 'Importado de ' + imp.fileName : 'Importado', hash: t.hash, createdAt: Date.now() });
   });

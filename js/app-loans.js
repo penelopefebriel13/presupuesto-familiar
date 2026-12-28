@@ -43,7 +43,7 @@ function viewPrestamos() {
 function openLoanForm(id) {
   const l = id ? loanById(id) : null;
   LOANCTX.formId = l ? l.id : null;
-  const d = l || { name: '', principal: '', annualRate: '', months: '', startDate: todayISO(), method: 'frances', insurance: '' };
+  const d = l || { name: '', principal: '', annualRate: '', months: '', startDate: PFFin.addMonthsISO(todayISO(), 1), method: 'frances', insurance: '' };
   let html = sheetHead(l ? 'Editar préstamo' : 'Nuevo préstamo', l ? 'Cambiar monto o tasa reinicia los cálculos base; las ediciones por cuota se conservan.' : '');
   html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="Ej.: Hipoteca BHD"></div>';
   html += '<div class="field"><label>Monto prestado (' + esc(curSymbol()) + ')</label><input class="input" data-fk="principal" type="text" inputmode="decimal" value="' + esc(amtStr(d.principal)) + '" placeholder="500,000"></div>';
@@ -102,15 +102,16 @@ function saveLoanFromForm() {
   if (d.annualRate === null || isNaN(d.annualRate) || d.annualRate < 0) { toast('Escribe la tasa anual (puede ser 0)'); return; }
   if (LOANCTX.formId) {
     const l = loanById(LOANCTX.formId);
-    if (l) Object.assign(l, d);
+    if (l) { Object.assign(l, d); if (S.accounts.some(a => a.loanId === l.id)) linkAccountToLoan(l); }
     saveState(); closeSheet(); render(); toast('Préstamo actualizado');
   } else {
     const loan = Object.assign({ id: uid(), overrides: {}, createdAt: Date.now() }, d, { name: d.name || 'Préstamo' });
     S.loans.push(loan);
+    linkAccountToLoan(loan); // el préstamo también queda como cuenta en el patrimonio
     saveState(); closeSheet();
     UI.loanId = loan.id;
     go('prestamo');
-    toast('Préstamo creado');
+    toast('Préstamo creado y agregado a tus cuentas');
   }
 }
 
@@ -119,6 +120,7 @@ function deleteLoan(id) {
   if (!l) return;
   if (!confirm('¿Eliminar «' + (l.name || 'Préstamo') + '» y su tabla de amortización?')) return;
   S.loans = S.loans.filter(x => x.id !== id);
+  removeLoanAccount(id);
   saveState(); closeSheet();
   UI.loanId = null;
   go('prestamos');

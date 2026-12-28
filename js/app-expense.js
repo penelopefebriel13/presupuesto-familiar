@@ -1,4 +1,4 @@
-/* Presupuesto Familiar — formulario de gasto, Apple Pay, categorías y cuentas */
+/* Presupuesto Familiar — formulario de gasto, Apple Pay y categorías */
 'use strict';
 
 function topCategories() {
@@ -21,11 +21,9 @@ function openExpenseSheet(id, defaults) {
     ? Object.assign({}, e)
     : Object.assign({ date: todayISO(), desc: '', amount: '', catId: '', accId: '', itbis: false, note: '', method: 'manual' }, defaults || {});
   const cats = topCategories();
+  const payables = payableAccounts(); // solo cuentas y tarjetas con las que se paga
   if (!d.catId && cats.length) d.catId = cats[0].id;
-  if (!d.accId) {
-    const w = d.method === 'applepay' ? S.accounts.find(a => a.type === 'wallet') : null;
-    d.accId = (w || S.accounts[0] || {}).id || '';
-  }
+  if (!d.accId || !payables.some(a => a.id === d.accId)) d.accId = (payables[0] || {}).id || '';
   const isAP = d.method === 'applepay' && (!e || e.method === 'applepay');
   const title = e ? 'Editar gasto' : (isAP ? 'Registro Apple Pay' : 'Nuevo gasto');
   const itbisRate = S.settings.itbis;
@@ -41,7 +39,9 @@ function openExpenseSheet(id, defaults) {
   html += '<div class="row2" style="margin-top:12px">' +
     '<div><div class="flabel">Fecha</div><input class="input" data-fk="date" type="date" value="' + esc(d.date) + '"></div>' +
     '<div><div class="flabel">Cuenta / tarjeta</div><select class="input" data-fk="accId">' +
-    S.accounts.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') +
+    (payables.length
+      ? payables.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('')
+      : '<option value="">Sin cuentas: agrega una en Ajustes</option>') +
     '</select></div></div>';
 
   html += '<div class="field"><label>Comercio o descripción</label>' +
@@ -56,12 +56,12 @@ function openExpenseSheet(id, defaults) {
   html += '</div></div>';
 
   html += '<div class="field"><span class="flabel">Pagado con</span><div class="chips" data-group="acc">';
-  S.accounts.forEach(a => {
-    const ico = ({ efectivo: '💵', debito: '💳', credito: '💳', wallet: '' })[a.type] || '💳';
-    html += '<button type="button" class="chip' + (a.id === d.accId ? ' on' : '') + '" data-act="chip" data-group="acc" data-val="' + a.id + '">' + ico + ' ' + esc(a.name) + '</button>';
+  payables.forEach(a => {
+    html += '<button type="button" class="chip' + (a.id === d.accId ? ' on' : '') + '" data-act="chip" data-group="acc" data-val="' + a.id + '">' + accIcon(a) + ' ' + esc(a.name) + '</button>';
   });
   html += '</div></div>';
 
+  html += '<label class="check"><input type="checkbox" data-fk="payAP"' + (d.method === 'applepay' ? ' checked' : '') + '><span>Lo pagué con Apple Pay (desde el iPhone)</span></label>';
   html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS (' + itbisRate + '%)</span></label>';
 
   html += '<div class="field"><label>Nota (opcional)</label><textarea class="input" data-fk="note" rows="2" placeholder="Detalle, número de recibo…">' + esc(d.note || '') + '</textarea></div>';
@@ -89,9 +89,10 @@ function readExpenseForm() {
   const catEl = sh.querySelector('.chip.on[data-group="cat"]');
   const catId = catEl ? catEl.getAttribute('data-val') : null;
   const accId = sh.querySelector('[data-fk="accId"]').value || null;
+  const payAPEl = sh.querySelector('[data-fk="payAP"]');
   const itbis = sh.querySelector('[data-fk="itbis"]').checked;
   const note = sh.querySelector('[data-fk="note"]').value.trim();
-  return { amount: round2(amount), date: date, desc: desc, catId: catId, accId: accId, itbis: itbis, note: note };
+  return { amount: round2(amount), date: date, desc: desc, catId: catId, accId: accId, itbis: itbis, note: note, payAP: !!(payAPEl && payAPEl.checked) };
 }
 
 function saveExpenseFromSheet(id, another) {
@@ -100,11 +101,12 @@ function saveExpenseFromSheet(id, another) {
   if (id) {
     const e = S.expenses.find(x => x.id === id);
     if (!e) return;
-    Object.assign(e, data);
+    const method = data.payAP ? 'applepay' : (e.method === 'importado' ? 'importado' : 'manual');
+    Object.assign(e, data, { method: method });
   } else {
-    const wallet = S.accounts.find(a => a.id === data.accId);
-    S.expenses.push(Object.assign({ id: uid(), method: wallet && wallet.type === 'wallet' ? 'applepay' : 'manual', createdAt: Date.now() }, data));
+    S.expenses.push(Object.assign({ id: uid(), createdAt: Date.now() }, data, { method: data.payAP ? 'applepay' : 'manual' }));
   }
+  if (data.payAP && data.accId) S.settings.apLastCardId = data.accId;
   saveState();
   UI.month = monthKey(data.date);
   if (another) {
@@ -129,7 +131,41 @@ function deleteExpense(id) {
 }
 
 function openApplePaySheet(preset) {
-  openExpenseSheet(null, Object.assign({ method: 'applepay', focusAmount: true }, preset || {}));
+  const m = matchCardAccount((preset && preset.card) || '');
+  const defaults = Object.assign({ method: 'applepay', focusAmount: true }, preset || {});
+  if (!defaults.accId && m.acc) defaults.accId = m.acc.id;
+  openExpenseSheet(null, defaults);
+}
+
+/* registro automático desde el Atajo de Apple Pay (sin confirmar) */
+function autoRegisterApplePay(info) {
+  const m = matchCardAccount(info.card || '');
+  const acc = m.acc;
+  const merchant = (info.merchant || '').trim() || 'Pago con Apple Pay';
+  const amt = round2(info.amount);
+  // si el mismo pago llega dos veces en menos de 2 minutos, no se duplica
+  const dup = S.expenses.find(e => e.method === 'applepay' && e.date === todayISO() && e.desc === merchant && Math.abs(e.amount - amt) < 0.01 && (Date.now() - (e.createdAt || 0)) < 120000);
+  if (dup) { showApplePayBanner(dup, 'Este pago ya se había registrado hace un momento: no se duplicó.'); return dup; }
+  const catId = guessCategory(merchant);
+  const cat = catById(catId);
+  const exp = {
+    id: uid(), date: todayISO(), desc: merchant, amount: round2(info.amount),
+    catId: catId, accId: acc ? acc.id : null, method: 'applepay',
+    itbis: !!(cat && cat.itbis), note: 'Registrado automáticamente desde el Atajo (Apple Pay)',
+    createdAt: Date.now()
+  };
+  S.expenses.push(exp);
+  if (acc) S.settings.apLastCardId = acc.id;
+  saveState();
+  UI.month = monthKey(exp.date);
+  if (UI.view !== 'inicio' && UI.view !== 'gastos' && UI.view !== 'reporte') UI.view = 'inicio';
+  render();
+  // aviso con opciones de corregir o deshacer
+  let warn = '';
+  if (!acc) warn = 'No tienes tarjetas registradas: agrega tu tarjeta en Ajustes → Cuentas y patrimonio.';
+  else if (m.why !== 'last4' && m.why !== 'name' && (info.card || '').trim()) warn = 'La tarjeta «' + info.card + '» no coincide con ninguna; se registró en ' + acc.name + '.';
+  showApplePayBanner(exp, warn);
+  return exp;
 }
 
 /* crear una categoría sin cerrar el formulario de gasto */
@@ -243,85 +279,4 @@ function deleteCat(id) {
   closeSheet();
   render();
   toast('Categoría eliminada');
-}
-
-/* ---------- cuentas y tarjetas ---------- */
-const ACC_TYPES = [
-  { v: 'efectivo', n: 'Efectivo', i: '💵' },
-  { v: 'debito', n: 'Débito', i: '🏧' },
-  { v: 'credito', n: 'Crédito', i: '💳' },
-  { v: 'wallet', n: 'Apple Pay', i: '' }
-];
-function accTypeLabel(t) { const f = ACC_TYPES.find(x => x.v === t); return f ? f.n : 'Cuenta'; }
-
-function viewCuentas() {
-  const k = UI.month;
-  const spentByAcc = {};
-  expensesOfMonth(k).forEach(e => { spentByAcc[e.accId] = (spentByAcc[e.accId] || 0) + e.amount; });
-  let html = vhead('Cuentas y tarjetas', { back: true, right: '<button class="icon-btn" data-act="openAcc" aria-label="Nueva cuenta">＋</button>' });
-  html += '<div class="vbody">';
-  if (!S.accounts.length) html += '<div class="card"><div class="empty"><div class="e-ico">💳</div><p>Agrega tus tarjetas y cuentas para saber con qué pagaste cada gasto.</p><button class="btn primary sm" data-act="openAcc">＋ Agregar tarjeta o cuenta</button></div></div>';
-  html += '<div class="rows">';
-  S.accounts.forEach(a => {
-    const sub = [accTypeLabel(a.type), a.bank, a.last4 ? '•••• ' + a.last4 : null].filter(Boolean).join(' · ');
-    const extra = a.type === 'credito' && a.limit ? ' · límite ' + m0(a.limit) : '';
-    html += '<button class="row" data-act="openAcc" data-id="' + a.id + '"><span class="ricon">' + ((ACC_TYPES.find(x => x.v === a.type) || {}).i || '💳') + '</span>' +
-      '<span class="rmain"><span class="rtitle">' + esc(a.name) + '</span><span class="rsub">' + esc(sub + extra) + '</span></span>' +
-      '<span class="ramt" style="font-size:13px;color:var(--muted)">' + (spentByAcc[a.id] ? m0(spentByAcc[a.id]) + ' este mes' : '') + '</span></button>';
-  });
-  html += '</div>';
-  html += '<p class="small" style="margin:14px 2px 0">El nombre «Apple Pay» se usa para los pagos registrados por Atajo. Para importar estados de cuenta, cada tarjeta debe tener su cuenta aquí.</p>';
-  html += '</div>';
-  return html;
-}
-
-function openAccSheet(id) {
-  const a = id ? accById(id) : null;
-  const d = a || { name: '', type: 'credito', bank: '', last4: '', limit: '', cutDay: '' };
-  let html = sheetHead(a ? 'Editar cuenta' : 'Nueva cuenta o tarjeta');
-  html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="Ej.: Visa Popular"></div>';
-  html += '<div class="field"><span class="flabel">Tipo</span><div class="chips" data-group="atype">' +
-    ACC_TYPES.map(t => '<button type="button" class="chip' + (t.v === d.type ? ' on' : '') + '" data-act="chip" data-group="atype" data-val="' + t.v + '">' + t.i + ' ' + t.n + '</button>').join('') + '</div></div>';
-  html += '<div class="row2" style="margin-top:14px"><div><div class="flabel">Banco (opcional)</div><input class="input" data-fk="bank" type="text" value="' + esc(d.bank || '') + '" placeholder="Popular, BHD…"></div>' +
-    '<div><div class="flabel">Últimos 4 dígitos</div><input class="input" data-fk="last4" type="text" inputmode="numeric" maxlength="4" value="' + esc(d.last4 || '') + '" placeholder="1234"></div></div>';
-  html += '<div class="row2"><div><div class="flabel">Límite de crédito</div><input class="input" data-fk="limit" type="text" inputmode="decimal" value="' + esc(d.limit === null || d.limit === undefined ? '' : String(d.limit)) + '" placeholder="Opcional"></div>' +
-    '<div><div class="flabel">Día de corte</div><input class="input" data-fk="cutDay" type="number" min="1" max="31" value="' + esc(d.cutDay || '') + '" placeholder="Opcional"></div></div>';
-  html += '<div class="btn-row sheet-foot">' + (a ? '<button class="btn danger" data-act="deleteAcc" data-id="' + a.id + '">Eliminar</button>' : '') +
-    '<button class="btn primary" data-act="saveAcc" data-id="' + (a ? a.id : '') + '">' + (a ? 'Guardar' : 'Agregar') + '</button></div>';
-  openSheet(html);
-}
-
-function saveAccFromSheet(id) {
-  const sh = document.querySelector('#sheetRoot .sheet');
-  const name = sh.querySelector('[data-fk="name"]').value.trim();
-  if (!name) { toast('Escribe un nombre'); return; }
-  const typeEl = sh.querySelector('.chip.on[data-group="atype"]');
-  const limRaw = sh.querySelector('[data-fk="limit"]').value.trim();
-  const data = {
-    name: name,
-    type: typeEl ? typeEl.getAttribute('data-val') : 'credito',
-    bank: sh.querySelector('[data-fk="bank"]').value.trim(),
-    last4: sh.querySelector('[data-fk="last4"]').value.trim(),
-    limit: limRaw === '' ? null : PFParsers.parseAmount(limRaw),
-    cutDay: sh.querySelector('[data-fk="cutDay"]').value ? Number(sh.querySelector('[data-fk="cutDay"]').value) : null
-  };
-  if (id) { const a = accById(id); if (a) Object.assign(a, data); }
-  else S.accounts.push(Object.assign({ id: uid() }, data));
-  saveState();
-  closeSheet();
-  render();
-  toast('Cuenta guardada');
-}
-
-function deleteAcc(id) {
-  const a = accById(id);
-  if (!a) return;
-  const n = S.expenses.filter(e => e.accId === id).length;
-  if (n > 0) { toast('No se puede eliminar: tiene ' + n + ' gasto' + (n === 1 ? '' : 's') + ' asociado' + (n === 1 ? '' : 's')); return; }
-  if (!confirm('¿Eliminar «' + a.name + '»?')) return;
-  S.accounts = S.accounts.filter(x => x.id !== id);
-  saveState();
-  closeSheet();
-  render();
-  toast('Cuenta eliminada');
 }
