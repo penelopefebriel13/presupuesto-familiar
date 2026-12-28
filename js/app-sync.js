@@ -160,19 +160,63 @@ function applyRemoteState(rs) {
   if (typeof render === 'function') render();
 }
 
-/* une dos estados por id: se queda con lo del más reciente y agrega lo que solo está en el otro */
+/* une dos estados: gana el más reciente y se agrega lo que solo está en el otro.
+   Las categorías y cuentas con el mismo nombre (las de fábrica) NO se duplican:
+   se reasignan los gastos del otro equipo a la del equipo base. */
 function mergeStates(local, remote) {
   const localNewer = (local.updatedAt || 0) >= (remote.updatedAt || 0);
   const base = localNewer ? local : remote;
   const other = localNewer ? remote : local;
   const out = JSON.parse(JSON.stringify(base));
-  ['expenses', 'accounts', 'categories', 'loans', 'transfers', 'recurring'].forEach(function (k) {
-    const a = Array.isArray(out[k]) ? out[k] : [];
-    const ids = {};
-    a.forEach(function (x) { if (x && x.id) ids[x.id] = 1; });
-    (Array.isArray(other[k]) ? other[k] : []).forEach(function (x) { if (x && x.id && !ids[x.id]) { a.push(x); ids[x.id] = 1; } });
-    out[k] = a;
-  });
+  const catKey = c => String((c && c.name) || '').trim().toLowerCase();
+  const accKey = a => String((a && a.name) || '').trim().toLowerCase() + '|' + String((a && a.type) || '');
+  function mergeList(field, keyOf) {
+    const list = Array.isArray(out[field]) ? out[field] : [];
+    const ids = {}; list.forEach(function (x) { if (x && x.id) ids[x.id] = 1; });
+    const remap = {};
+    (Array.isArray(other[field]) ? other[field] : []).forEach(function (x) {
+      if (!x || !x.id || ids[x.id]) return;
+      if (keyOf) {
+        const k = keyOf(x);
+        const same = list.find(function (y) { return y && y.id && keyOf(y) === k; });
+        if (same) { remap[x.id] = same.id; return; }
+      }
+      list.push(JSON.parse(JSON.stringify(x)));
+      ids[x.id] = 1;
+    });
+    out[field] = list;
+    return remap;
+  }
+  const catRemap = mergeList('categories', catKey);
+  const accRemap = mergeList('accounts', accKey);
+  const catIds = {}; (out.categories || []).forEach(function (c) { if (c && c.id) catIds[c.id] = 1; });
+  const accIds = {}; (out.accounts || []).forEach(function (a) { if (a && a.id) accIds[a.id] = 1; });
+
+  function mergeItems(field, fix) {
+    const list = Array.isArray(out[field]) ? out[field] : [];
+    const ids = {}; list.forEach(function (x) { if (x && x.id) ids[x.id] = 1; });
+    const hashes = {}; list.forEach(function (x) { if (x && x.hash) hashes[x.hash] = 1; });
+    (Array.isArray(other[field]) ? other[field] : []).forEach(function (x) {
+      if (!x || !x.id || ids[x.id]) return;
+      if (x.hash && hashes[x.hash]) return;            // mismo movimiento importado en los dos equipos
+      const y = JSON.parse(JSON.stringify(x));
+      if (fix) fix(y);
+      list.push(y); ids[y.id] = 1;
+    });
+    out[field] = list;
+  }
+  function fixRefs(y) {
+    if (y.catId && catRemap[y.catId]) y.catId = catRemap[y.catId];
+    if (y.catId && !catIds[y.catId]) y.catId = null;
+    if (y.accId && accRemap[y.accId]) y.accId = accRemap[y.accId];
+    if (y.fromAccId && accRemap[y.fromAccId]) y.fromAccId = accRemap[y.fromAccId];
+    if (y.toAccId && accRemap[y.toAccId]) y.toAccId = accRemap[y.toAccId];
+    if (y.accId && !accIds[y.accId] && !y.fromAccId) y.accId = null;
+  }
+  mergeItems('expenses', fixRefs);
+  mergeItems('transfers', fixRefs);
+  mergeItems('recurring', fixRefs);
+  mergeItems('loans', function (l) { if (l.accId && accRemap[l.accId]) l.accId = accRemap[l.accId]; });
   out.updatedAt = Date.now();
   return out;
 }
@@ -182,55 +226,72 @@ function applyMerged(remote) {
   try { scheduleSyncPush(); } catch (e) { }   // la unión se sube sola para que el otro equipo la vea
 }
 
-/* ---------- subir ---------- */
-async function syncPush(auto) {
+/* ---------- sincronizar: siempre une la nube con lo de este equipo ---------- */
+function payloadSig(st) {
+  const o = {
+    expenses: st.expenses || [], accounts: st.accounts || [], categories: st.categories || [],
+    loans: st.loans || [], transfers: st.transfers || [], recurring: st.recurring || [],
+    settings: Object.assign({}, st.settings || {}, { sync: null })
+  };
+  const s = JSON.stringify(o);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return s.length + ':' + h.toString(16);
+}
+function stateTotal(st) {
+  return (st.expenses || []).length + (st.accounts || []).length + (st.categories || []).length + (st.loans || []).length;
+}
+
+async function syncSync(manual) {
   const cfg = syncCfg();
-  if (!syncTok() || !cfg.pass) { if (!auto) toast('Escribe el token y la frase de sincronización'); return false; }
+  if (!syncTok() || !cfg.pass) { if (manual) toast('Escribe el token y la frase de sincronización'); return false; }
   if (!PFSync.available()) { toast('Abre la app desde https:// para poder cifrar'); return false; }
   try {
-    if (!cfg.salt) { cfg.salt = PFSync.newSalt(); syncSaveMeta(); }
-    const box = await PFSync.encryptJSON(syncPayload(), cfg.pass, cfg.salt);
-    // guardia: si la nube tiene MÁS datos y es más reciente, no se pisa desde un equipo pobre
-    let sha = '';
-    {
-      const rm = await syncFetchRemote();
-      if (rm) {
-        let rs = null;
-        try { rs = await PFSync.decryptJSON(rm.box, cfg.pass); } catch (e) { rs = null; }
-        if (rs) {
-          const rT = rs.updatedAt || 0, lT = S.updatedAt || 0;
-          const rn = (rs.expenses || []).length, ln = S.expenses.length;
-          if (rT > lT && rn > ln) {
-            cfg.sha = rm.sha;
-            syncSaveMeta();
-            if (auto) { _pendingRemote = rs; showSyncBanner(rs); }
-            else toast('La nube tiene datos más recientes (' + rn + ' gastos). Usa «Bajar ahora».');
-            return false;
-          }
-          sha = rm.sha;
-        } else {
-          if (!auto) toast('En la nube hay datos guardados con otra frase de sincronización');
-          return false;
-        }
+    const rm = await syncFetchRemote();
+    let remote = null, mismatch = false;
+    if (rm) {
+      try { remote = await PFSync.decryptJSON(rm.box, cfg.pass); } catch (e) { mismatch = true; }
+    }
+    if (mismatch) {
+      if (!manual) return false;
+      if (!confirm('La nube ya tiene datos cifrados con otra frase de sincronización. ¿Sobrescribirlos con los de este equipo?')) { toast('No se tocó nada en la nube'); return false; }
+    }
+    const shaIn = rm ? rm.sha : null;
+    const before = S.expenses.length;
+    const merged = remote ? mergeStates(S, remote) : Object.assign(JSON.parse(JSON.stringify(S)), { updatedAt: Date.now() });
+    const mergedSig = payloadSig(merged);
+    const gained = mergedSig !== payloadSig(S);        // la nube aportó algo que este equipo no tenía
+    if (gained) applyRemoteState(merged);               // guarda y redibuja
+    const needPush = !remote || mergedSig !== payloadSig(remote);
+    if (needPush) {
+      if (!cfg.salt) { cfg.salt = PFSync.newSalt(); syncSaveMeta(); }
+      const box = await PFSync.encryptJSON(syncPayload(), cfg.pass, cfg.salt);
+      try {
+        cfg.sha = await syncPutRemote(box, shaIn);
+      } catch (e) {
+        if (/409/.test(String(e.message))) { const r2 = await syncFetchRemote(); cfg.sha = await syncPutRemote(box, r2 ? r2.sha : null); }
+        else throw e;
       }
+      cfg.last = new Date().toISOString();
+      syncSaveMeta();
+    } else {
+      cfg.sha = shaIn || cfg.sha;
+      syncSaveMeta();
     }
-    try {
-      cfg.sha = await syncPutRemote(box, sha);
-    } catch (e) {
-      if (/409/.test(String(e.message))) { // alguien más escribió: reintentar con el sha nuevo
-        const rm = await syncFetchRemote();
-        cfg.sha = await syncPutRemote(box, rm ? rm.sha : null);
-      } else throw e;
+    if (manual) {
+      if (gained) toast('Datos unidos con la nube ☁️ (' + before + ' → ' + S.expenses.length + ' gastos)');
+      else if (needPush) toast('Tus datos ya están en la nube ☁️');
+      else toast('Ya tienes los datos más recientes en este equipo');
+    } else if (gained) {
+      toast('Datos actualizados desde la nube ☁️ (+' + (S.expenses.length - before) + ' gastos)');
     }
-    cfg.last = new Date().toISOString();
-    syncSaveMeta();
-    if (!auto) toast('Datos subidos a la nube ☁️');
     return true;
   } catch (e) {
-    if (!auto) toast('No se pudo subir: ' + e.message);
+    if (manual) toast('No se pudo sincronizar: ' + e.message);
     return false;
   }
 }
+async function syncPush(auto) { return syncSync(!auto); }
 
 /* ---------- bajar ---------- */
 let _pendingRemote = null;
@@ -254,47 +315,7 @@ function whenStr(iso) {
   return dd + ' ' + mm + ' ' + d.getFullYear() + ' ' + hh + ':' + mi;
 }
 
-async function syncPull(manual) {
-  const cfg = syncCfg();
-  if (!syncTok() || !cfg.pass) { if (manual) toast('Escribe el token y la frase de sincronización'); return false; }
-  if (!PFSync.available()) { toast('Abre la app desde https:// para poder descifrar'); return false; }
-  try {
-    const rm = await syncFetchRemote();
-    if (!rm) { if (manual) toast('Todavía no hay datos en la nube: usa «Subir ahora»'); return false; }
-    cfg.sha = rm.sha;
-    let rs;
-    try { rs = await PFSync.decryptJSON(rm.box, cfg.pass); }
-    catch (e) { syncSaveMeta(); toast('La frase de sincronización no coincide con los datos de la nube'); return false; }
-    const remoteT = rs.updatedAt || 0;
-    const localT = S.updatedAt || 0;
-    if (remoteT <= localT) {
-      // este equipo tiene cambios que la nube no tiene: se suben
-      if (S.expenses.length > 0 && remoteT < localT && syncReady()) {
-        if (manual) { await syncPush(false); return true; }
-        scheduleSyncPush();
-        return false;
-      }
-      syncSaveMeta();
-      if (manual) toast('Ya tienes los datos más recientes en este equipo');
-      return false;
-    }
-    if (!manual && S.expenses.length > 0) { _pendingRemote = rs; cfg.sha = rm.sha; showSyncBanner(rs); return true; }
-    if (S.expenses.length > 0) {
-      const antes = S.expenses.length;
-      applyMerged(rs);
-      syncSaveMeta();
-      toast('Datos unidos con la nube ☁️ (' + antes + ' → ' + S.expenses.length + ' gastos)');
-      return true;
-    }
-    applyRemoteState(rs);
-    syncSaveMeta();
-    if (manual) toast('Datos cargados de la nube ☁️');
-    return true;
-  } catch (e) {
-    if (manual) toast('No se pudo bajar: ' + e.message);
-    return false;
-  }
-}
+async function syncPull(manual) { return syncSync(!!manual); }
 
 /* al abrir la app: bajar si hay algo más nuevo */
 function syncOnOpen() {
@@ -317,45 +338,10 @@ async function syncConnect() {
   if (!syncTok() || !cfg.pass) { toast('Escribe el token y la frase de sincronización'); return; }
   toast('Conectando con GitHub…');
   try {
-    const rm = await syncFetchRemote();
-    if (!rm) {
-      const ok = await syncPush(false);
-      if (ok) { render(); toast('Conectado: tus datos ya están en la nube ☁️'); }
-      return;
-    }
-    let rs = null;
-    try { rs = await PFSync.decryptJSON(rm.box, cfg.pass); } catch (e) { rs = null; }
-    if (!rs) {
-      if (!confirm('Ese repositorio ya tiene datos guardados con otra frase de sincronización. ¿Sobrescribirlos con los datos de este equipo?')) { toast('No se tocó nada en la nube'); return; }
-      const ok = await syncPush(false);
-      if (ok) { render(); toast('Conectado: tus datos reemplazaron los de la nube ☁️'); }
-      return;
-    }
-    cfg.sha = rm.sha;
-    const remoteT = rs.updatedAt || 0, localT = S.updatedAt || 0;
-    if (remoteT > localT) {
-      // la nube manda: equipo vacío → se carga tal cual; con datos → se unen (no se borra nada)
-      if (S.expenses.length > 0) {
-        const antes = S.expenses.length;
-        applyMerged(rs);
-        cfg.sha = rm.sha; syncSaveMeta(); render();
-        toast('Conectado: datos unidos ☁️ (' + antes + ' → ' + S.expenses.length + ' gastos)');
-      } else {
-        applyRemoteState(rs);
-        cfg.sha = rm.sha; syncSaveMeta(); render();
-        toast('Conectado: datos cargados de la nube ☁️ (' + S.expenses.length + ' gastos)');
-      }
-      return;
-    }
-    if (remoteT < localT) {
-      // este equipo tiene lo más nuevo: se sube (reemplaza lo de la nube)
-      syncSaveMeta();
-      const ok = await syncPush(false);
-      if (ok) { render(); toast('Conectado: tus datos ya están en la nube ☁️'); }
-      return;
-    }
-    syncSaveMeta(); render();
-    toast('Conectado y al día ☁️');
+    const r = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo, { headers: { Authorization: 'Bearer ' + syncTok(), Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    if (!r.ok) { toast('No se pudo conectar: ' + await ghErr(r)); return; }
+    const ok = await syncSync(false);
+    if (ok) { render(); toast('Conectado ☁️ · ' + S.expenses.length + ' gasto' + (S.expenses.length === 1 ? '' : 's') + ' en este equipo'); }
   } catch (e) {
     toast('No se pudo conectar: ' + e.message);
   }
@@ -429,12 +415,13 @@ function viewSincronizar() {
     '<div class="small" style="margin-top:6px">Esta app guarda todo <b>solo en el dispositivo</b> (por eso en la PC no ves lo que cargaste en el teléfono). Para compartir los datos entre tus equipos se guarda una copia <b>cifrada</b> en un repositorio privado de GitHub tuyo, y cada equipo entra con dos llaves:</div>' +
     '<ul class="steps"><li><b>Token de GitHub</b>: demuestra que eres tú y da permiso solo a ese repositorio.</li>' +
     '<li><b>Frase de sincronización</b>: la contraseña con la que se cifran los datos. Sin ella, lo que hay en GitHub es ilegible.</li></ul>' +
-    '<div class="small">Escribe las mismas dos llaves en el teléfono y en la PC (en la PC: abre esta misma página en Safari o Chrome → Ajustes → Sincronizar).</div></div>';
+    '<div class="small">Escribe las mismas dos llaves en el teléfono y en la PC (en la PC: abre esta misma página en Safari o Chrome → Ajustes → Sincronizar).</div>' +
+    '<div class="small" style="margin-top:6px"><b>Al sincronizar se unen</b> los datos de la nube con los de este equipo (se agrega lo que falte; nada se reemplaza). Los borrados no viajan: si borras algo en un equipo, bórralo también en el otro.</div></div>';
 
   if (ready) {
     html += '<div class="card" style="margin-top:12px;border-color:var(--accent)"><b>Estado</b>' +
       '<div class="small" style="margin-top:6px">Conectado a <b>' + esc(cfg.owner + '/' + cfg.repo) + '</b>' + (cfg.last ? ' · última subida: ' + whenStr(cfg.last) : '') + '</div>' +
-      '<div class="btn-row"><button class="btn primary sm" data-act="syncPush">Subir ahora</button><button class="btn sm" data-act="syncPull">Bajar ahora</button></div>' +
+      '<div class="btn-row"><button class="btn primary sm" data-act="syncNow">Sincronizar ahora</button></div>' +
       '<label class="check" style="margin-top:8px"><input type="checkbox" data-fk="syncAuto"' + (cfg.auto === false ? '' : ' checked') + '><span>Subir y bajar automáticamente</span></label>' +
       '<div class="btn-row"><button class="btn danger sm" data-act="syncDisconnect">Desconectar este equipo</button></div></div>';
   }
@@ -484,8 +471,9 @@ document.addEventListener('click', function (ev) {
   const el = ev.target.closest ? ev.target.closest('[data-act]') : null;
   if (!el) return;
   const act = el.getAttribute('data-act');
-  if (act === 'syncPush') { syncPush(false); return; }
-  if (act === 'syncPull') { syncPull(true); return; }
+  if (act === 'syncNow') { syncSync(true); return; }
+  if (act === 'syncPush') { syncSync(true); return; }
+  if (act === 'syncPull') { syncSync(true); return; }
   if (act === 'syncConnect') { syncConnect(); return; }
   if (act === 'syncTest') { syncDiagnose(); return; }
   if (act === 'syncDisconnect') { syncDisconnect(); return; }
