@@ -80,6 +80,9 @@
       if (extraApplied < 0) extraApplied = 0;
       let closing = balance - regular - extraApplied;
       if (closing < 0.005) closing = 0;
+      // saldo real informado por el banco: después de la cuota indicada, el saldo pasa a ser ese
+      const bo = loan.balanceOverride || null;
+      if (bo && Number(bo.after) === k) closing = Math.max(0, Number(bo.amount) || 0);
       const cuota = round2(regular + interest + insurance);
       rows.push({
         n: k,

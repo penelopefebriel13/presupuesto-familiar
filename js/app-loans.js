@@ -98,6 +98,31 @@ function deleteLoan(id) {
 }
 
 /* ---------- detalle ---------- */
+function clearLoanSaldoReal(id) {
+  const l = loanById(id);
+  if (!l) return;
+  delete l.saldoReal; delete l.saldoFecha; delete l.balanceOverride;
+  saveState();
+  render();
+  toast('Saldo calculado por la tabla');
+}
+function applyLoanSaldoReal(id) {
+  const l = loanById(id);
+  if (!l) return;
+  const aEl = document.querySelector('[data-fk="loanSaldoReal"]');
+  const dEl = document.querySelector('[data-fk="loanSaldoFecha"]');
+  const amt = PFParsers.parseAmount(aEl ? aEl.value : '');
+  if (amt === null || isNaN(amt) || amt < 0) { toast('Escribe el saldo que debo hoy'); return; }
+  const s = PFFin.loanSummary(l, todayISO());
+  l.saldoReal = round2(amt);
+  l.saldoFecha = (dEl && dEl.value) || todayISO();
+  l.balanceOverride = { after: s.paidCount, amount: l.saldoReal };
+  const acc = accForLoan(l.id);
+  if (acc) acc.balance = l.saldoReal;      // el patrimonio en Cuentas también lo refleja
+  saveState();
+  render();
+  toast('Saldo actualizado: ' + money(l.saldoReal));
+}
 function openLoan(id) {
   UI.loanId = id;
   go('prestamo');
@@ -146,6 +171,19 @@ function viewPrestamo() {
     '<button class="icon-btn" data-act="paidMinus" aria-label="Menos">−</button>' +
     '<b style="min-width:28px;text-align:center;font-size:17px">' + s.paidCount + '</b>' +
     '<button class="icon-btn" data-act="paidPlus" aria-label="Más">＋</button></div></div>';
+
+  // saldo real que debo hoy (según el banco)
+  html += '<div class="card" style="margin-top:12px;' + (l.saldoReal !== undefined && l.saldoReal !== null ? 'border-color:var(--accent)' : '') + '">' +
+    '<b>Saldo que debo hoy (según el banco)</b>' +
+    '<div class="small" style="margin-top:4px">Si el banco te da otro saldo, escríbelo aquí. Se toma como el saldo al día de hoy y la tabla recalcula las cuotas que faltan; las cuotas ya pagadas no cambian.</div>' +
+    '<div class="row2" style="margin-top:8px">' +
+    '<div class="field" style="margin:0"><label>Saldo pendiente</label><input class="input" inputmode="decimal" data-fk="loanSaldoReal" value="' + esc(String(l.saldoReal !== undefined && l.saldoReal !== null ? l.saldoReal : round2(s.saldo))) + '"></div>' +
+    '<div class="field" style="margin:0"><label>Al día</label><input class="input" type="date" data-fk="loanSaldoFecha" value="' + esc(l.saldoFecha || today) + '"></div>' +
+    '</div>' +
+    '<div class="btn-row"><button class="btn primary sm" data-act="applySaldoReal" data-id="' + l.id + '">Usar este saldo</button>' +
+    ((l.saldoReal !== undefined && l.saldoReal !== null) ? '<button class="btn sm" data-act="clearSaldoReal" data-id="' + l.id + '">Volver al calculado</button>' : '') + '</div>' +
+    ((l.saldoReal !== undefined && l.saldoReal !== null) ? '<div class="small" style="margin-top:6px">Ahora usa el saldo real que pusiste (' + fmtDay(l.saldoFecha || today, true) + ').</div>' : '') +
+    '</div>';
 
   const linkedAcc = accForLoan(l.id);
   if (linkedAcc) {
@@ -316,6 +354,7 @@ function changePaid(delta) {
   const s = PFFin.loanSummary(l, todayISO());
   const nv = Math.max(0, Math.min(s.rows.length, s.paidCount + delta));
   l.paidCount = nv;
+  if (l.balanceOverride) l.balanceOverride.after = nv;   // el saldo real sigue siendo el de hoy
   saveState();
   render();
 }

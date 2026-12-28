@@ -319,6 +319,8 @@ document.addEventListener('click', function (ev) {
     }
     case 'impOrder': ensureImp().order = el.getAttribute('data-val'); render(); break;
     case 'impMode': impModePick(el.getAttribute('data-val')); break;
+    case 'applySaldoReal': applyLoanSaldoReal(el.getAttribute('data-id')); break;
+    case 'clearSaldoReal': clearLoanSaldoReal(el.getAttribute('data-id')); break;
     case 'impBackToMap': { const im = ensureImp(); im.step = 'map'; im.error = ''; render(); window.scrollTo(0, 0); break; }
     case 'impReset': impReset(); break;
     case 'impSeeTxns': txnsFromMap(); break;
