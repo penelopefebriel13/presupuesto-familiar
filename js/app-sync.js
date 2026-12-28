@@ -286,6 +286,52 @@ async function syncConnect() {
   }
 }
 
+/* ---------- diagnóstico de la conexión ---------- */
+let _diag = '';
+async function syncDiagnose() {
+  const cfg = syncCfg();
+  _diag = 'Revisando…'; render();
+  const out = [];
+  if (!cfg.token) { _diag = 'Falta el token de GitHub.'; render(); return; }
+  const H = { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json' };
+  try {
+    const r = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo, { headers: H, cache: 'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      out.push('✔ Token válido y con acceso al repositorio ' + j.full_name + ' (' + (j.private ? 'privado' : 'público') + ').');
+    } else if (r.status === 401) {
+      out.push('✘ El token no es válido o venció (401). Genera uno nuevo y pégalo completo, sin espacios.');
+    } else if (r.status === 404) {
+      out.push('✘ El token no ve el repositorio ' + cfg.owner + '/' + cfg.repo + ' (404).');
+      try {
+        const r2 = await fetch(GH_API + '/user/repos?per_page=100&sort=updated', { headers: H, cache: 'no-store' });
+        if (r2.ok) {
+          const list = await r2.json();
+          const names = (Array.isArray(list) ? list : []).map(x => x.full_name);
+          out.push(names.length ? 'Repositorios que este token puede ver: ' + names.slice(0, 12).join(', ') : 'Este token no puede ver ningún repositorio.');
+        }
+      } catch (e) { }
+      out.push('En el token revisa: Repository access → Only select repositories → ' + cfg.repo + '; y Permissions → Contents → Read and write.');
+    } else {
+      out.push('✘ GitHub respondió ' + r.status + '.');
+    }
+    if (r.ok) {
+      const r3 = await fetch(GH_API + '/repos/' + cfg.owner + '/' + cfg.repo + '/contents/' + cfg.path + '?ref=main', { headers: H, cache: 'no-store' });
+      if (r3.ok) {
+        const j3 = await r3.json();
+        out.push('✔ En la nube ya hay una copia guardada (' + j3.size + ' bytes, ' + String(j3.sha || '').slice(0, 7) + ').');
+        out.push(cfg.pass ? 'La frase está escrita: toca «Reconectar y sincronizar».' : 'Falta escribir la frase de sincronización.');
+      } else if (r3.status === 404) {
+        out.push('✔ Todavía no hay datos en la nube: al conectar se suben los de este equipo.');
+      } else out.push('No se pudo leer ' + cfg.path + ' (' + r3.status + ').');
+    }
+  } catch (e) {
+    out.push('✘ No se pudo llegar a GitHub: ' + e.message + '. Revisa que el equipo tenga internet y vuelve a probar.');
+  }
+  _diag = out.join('\n');
+  render();
+}
+
 function syncDisconnect() {
   const cfg = syncCfg();
   if (!confirm('¿Desconectar este equipo de la nube? Los datos se quedan en el equipo y en el repositorio privado.')) return;
@@ -319,7 +365,10 @@ function viewSincronizar() {
   html += '<div class="card" style="margin-top:12px"><b>' + (ready ? 'Cambiar llaves' : 'Conectar') + '</b>' +
     '<div class="field"><label>Token de GitHub</label><input class="input" type="password" autocomplete="off" data-fk="syncToken" placeholder="github_pat_…" value="' + esc(cfg.token) + '"><div class="hint">Fine-grained token con acceso solo al repositorio <b>' + esc(cfg.repo) + '</b> y permiso <b>Contents: Read and write</b>.</div></div>' +
     '<div class="field"><label>Frase de sincronización</label><input class="input" type="password" autocomplete="off" data-fk="syncPass" placeholder="una frase larga que recuerdes" value="' + esc(cfg.pass) + '"><div class="hint">Úsala igual en todos tus equipos. Si la olvidas, los datos de la nube no se pueden descifrar (puedes seguir usando «Subir ahora» con datos nuevos).</div></div>' +
-    '<div class="btn-row"><button class="btn primary block" data-act="syncConnect">' + (ready ? 'Reconectar y sincronizar' : 'Conectar y sincronizar') + '</button></div></div>';
+    '<div class="btn-row"><button class="btn primary block" data-act="syncConnect">' + (ready ? 'Reconectar y sincronizar' : 'Conectar y sincronizar') + '</button></div>' +
+    '<div class="btn-row"><button class="btn sm block" data-act="syncTest">Probar conexión (sin subir ni bajar nada)</button></div>' +
+    (_diag ? '<div class="small" style="margin-top:8px;white-space:pre-line;line-height:1.5">' + esc(_diag) + '</div>' : '') +
+    '</div>';
 
   html += '<div class="card" style="margin-top:12px"><b>Cómo crear el token (una sola vez)</b>' +
     '<ul class="steps">' +
@@ -352,6 +401,7 @@ document.addEventListener('click', function (ev) {
   if (act === 'syncPush') { syncPush(false); return; }
   if (act === 'syncPull') { syncPull(true); return; }
   if (act === 'syncConnect') { syncConnect(); return; }
+  if (act === 'syncTest') { syncDiagnose(); return; }
   if (act === 'syncDisconnect') { syncDisconnect(); return; }
   if (act === 'syncBannerLoad') {
     if (_pendingRemote) { applyRemoteState(_pendingRemote); _pendingRemote = null; syncSaveMeta(); toast('Datos cargados de la nube ☁️'); }
