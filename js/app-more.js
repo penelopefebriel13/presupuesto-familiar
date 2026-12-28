@@ -347,17 +347,25 @@ function openRecurringSheet(id, preset) {
   html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="' + (d.kind === 'ingreso' ? 'Ej.: Sueldo, Alquiler de apartamento' : 'Ej.: Alquiler, Netflix, Colegio') + '"></div>';
   html += '<div class="field"><label>Monto (' + esc(curSymbol()) + ')</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol()) + '</span>' +
     '<input data-fk="amount" type="text" inputmode="decimal" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div></div>';
-  html += '<div class="field" id="recCatWrap"><span class="flabel">' + (d.kind === 'ingreso' ? 'Categoría (no se usa en ingresos)' : 'Categoría') + '</span><div class="chips scroll" data-group="cat">' +
-    cats.map(c => '<button type="button" class="chip' + (c.id === d.catId ? ' on' : '') + '" data-act="chip" data-group="cat" data-val="' + c.id + '" data-itbis="' + (c.itbis ? '1' : '') + '">' + c.emoji + ' ' + esc(c.name) + '</button>').join('') + '</div></div>';
-  html += '<div class="field"><div class="flabel">' + (d.kind === 'ingreso' ? 'Cuenta donde entra' : 'Cuenta con la que se paga') + '</div><select class="input" data-fk="accId">' +
-    (payables.length ? payables.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>';
+  if (d.kind === 'ingreso') {
+    // los ingresos no llevan categoría: solo a qué cuenta entran (efectivo, banco o ahorro)
+    const assetAccs = S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0);
+    if (!assetAccs.some(a => a.id === d.accId)) d.accId = (assetAccs[0] || {}).id || '';
+    html += '<div class="field"><div class="flabel">Cuenta donde entra</div><select class="input" data-fk="accId">' +
+      (assetAccs.length ? assetAccs.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>';
+  } else {
+    html += '<div class="field"><span class="flabel">Categoría</span><div class="chips" data-group="cat">' +
+      cats.map(c => '<button type="button" class="chip' + (c.id === d.catId ? ' on' : '') + '" data-act="chip" data-group="cat" data-val="' + c.id + '" data-itbis="' + (c.itbis ? '1' : '') + '">' + c.emoji + ' ' + esc(c.name) + '</button>').join('') + '</div></div>';
+    html += '<div class="field"><div class="flabel">Cuenta con la que se paga</div><select class="input" data-fk="accId">' +
+      (payables.length ? payables.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>';
+  }
   html += '<div class="row2"><div><div class="flabel">Se repite cada</div><input class="input" data-fk="every" type="number" inputmode="numeric" min="1" max="365" value="' + esc(String(Math.max(1, Number(d.every) || 1))) + '"></div>' +
     '<div><div class="flabel">Periodo</div><div class="chips" data-group="runit">' + REC_UNITS.map(u => '<button type="button" class="chip' + (u.v === d.unit ? ' on' : '') + '" data-act="chip" data-group="runit" data-val="' + u.v + '" style="padding:7px 10px;font-size:13px">' + u.n + '</button>').join('') + '</div></div></div>';
   html += '<div class="row2"><div><div class="flabel">Próxima fecha</div><input class="input" data-fk="next" type="date" value="' + esc(d.next || todayISO()) + '"></div>' +
     '<div><div id="recEq" class="hint" style="margin:22px 0 0"></div></div></div>';
   html += '<label class="check"><input type="checkbox" data-fk="auto"' + (d.auto ? ' checked' : '') + '><span>Registrarlo automáticamente cuando llegue la fecha</span></label>';
   html += '<label class="check"><input type="checkbox" data-fk="remind"' + (d.remind !== false ? ' checked' : '') + '><span>Recordármelo en «Próximos pagos»</span></label>';
-  html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS</span></label>';
+  if (d.kind !== 'ingreso') html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS</span></label>';
   html += '<div class="field"><label>Nota (opcional)</label><input class="input" data-fk="note" type="text" value="' + esc(d.note || '') + '" placeholder="Ej.: contrato hasta diciembre"></div>';
   html += '<div class="btn-row sheet-foot">' + (r ? '<button class="btn danger" data-act="deleteRec" data-id="' + r.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
     '<button class="btn primary" data-act="saveRec" data-id="' + (r ? r.id : '') + '">' + (r ? 'Guardar' : (d.kind === 'ingreso' ? 'Crear ingreso fijo' : 'Crear gasto fijo')) + '</button></div>';

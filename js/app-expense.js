@@ -62,7 +62,7 @@ function openExpenseSheet(id, defaults, override) {
   html += '<div class="field"><label>Comercio o descripción</label>' +
     '<input class="input" data-fk="desc" type="text" placeholder="Ej.: Supermercado Bravo" value="' + esc(d.desc) + '" autocomplete="off" enterkeyhint="done"></div>';
 
-  html += '<div class="field"><span class="flabel withlink"><span>Categoría</span><button type="button" class="link-btn" data-act="newCatInline">＋ Nueva</button></span><div class="chips scroll" data-group="cat">';
+  html += '<div class="field"><span class="flabel withlink"><span>Categoría</span><button type="button" class="link-btn" data-act="newCatInline">＋ Nueva</button></span><div class="chips" data-group="cat">';
   // la categoría elegida va primero para que siempre se vea
   const ordered = d.catId ? cats.slice().sort((a, b) => (b.id === d.catId ? 1 : 0) - (a.id === d.catId ? 1 : 0)) : cats;
   ordered.forEach(c => {
