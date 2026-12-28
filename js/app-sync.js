@@ -160,6 +160,28 @@ function applyRemoteState(rs) {
   if (typeof render === 'function') render();
 }
 
+/* une dos estados por id: se queda con lo del más reciente y agrega lo que solo está en el otro */
+function mergeStates(local, remote) {
+  const localNewer = (local.updatedAt || 0) >= (remote.updatedAt || 0);
+  const base = localNewer ? local : remote;
+  const other = localNewer ? remote : local;
+  const out = JSON.parse(JSON.stringify(base));
+  ['expenses', 'accounts', 'categories', 'loans', 'transfers', 'recurring'].forEach(function (k) {
+    const a = Array.isArray(out[k]) ? out[k] : [];
+    const ids = {};
+    a.forEach(function (x) { if (x && x.id) ids[x.id] = 1; });
+    (Array.isArray(other[k]) ? other[k] : []).forEach(function (x) { if (x && x.id && !ids[x.id]) { a.push(x); ids[x.id] = 1; } });
+    out[k] = a;
+  });
+  out.updatedAt = Date.now();
+  return out;
+}
+function applyMerged(remote) {
+  const merged = mergeStates(S, remote);
+  applyRemoteState(merged);
+  try { scheduleSyncPush(); } catch (e) { }   // la unión se sube sola para que el otro equipo la vea
+}
+
 /* ---------- subir ---------- */
 async function syncPush(auto) {
   const cfg = syncCfg();
@@ -168,8 +190,30 @@ async function syncPush(auto) {
   try {
     if (!cfg.salt) { cfg.salt = PFSync.newSalt(); syncSaveMeta(); }
     const box = await PFSync.encryptJSON(syncPayload(), cfg.pass, cfg.salt);
-    let sha = cfg.sha;
-    if (!sha) { const rm = await syncFetchRemote(); if (rm) sha = rm.sha; }
+    // guardia: si la nube tiene MÁS datos y es más reciente, no se pisa desde un equipo pobre
+    let sha = '';
+    {
+      const rm = await syncFetchRemote();
+      if (rm) {
+        let rs = null;
+        try { rs = await PFSync.decryptJSON(rm.box, cfg.pass); } catch (e) { rs = null; }
+        if (rs) {
+          const rT = rs.updatedAt || 0, lT = S.updatedAt || 0;
+          const rn = (rs.expenses || []).length, ln = S.expenses.length;
+          if (rT > lT && rn > ln) {
+            cfg.sha = rm.sha;
+            syncSaveMeta();
+            if (auto) { _pendingRemote = rs; showSyncBanner(rs); }
+            else toast('La nube tiene datos más recientes (' + rn + ' gastos). Usa «Bajar ahora».');
+            return false;
+          }
+          sha = rm.sha;
+        } else {
+          if (!auto) toast('En la nube hay datos guardados con otra frase de sincronización');
+          return false;
+        }
+      }
+    }
     try {
       cfg.sha = await syncPutRemote(box, sha);
     } catch (e) {
@@ -223,17 +267,28 @@ async function syncPull(manual) {
     catch (e) { syncSaveMeta(); toast('La frase de sincronización no coincide con los datos de la nube'); return false; }
     const remoteT = rs.updatedAt || 0;
     const localT = S.updatedAt || 0;
-    if (remoteT <= localT) { syncSaveMeta(); if (manual) toast('Ya tienes los datos más recientes en este equipo'); return false; }
-    if (!manual && S.expenses.length > 0) { _pendingRemote = rs; cfg.sha = rm.sha; showSyncBanner(rs); return true; }
-    if (S.expenses.length > 0 && manual) {
-      if (!confirm('Los datos de la nube son más recientes (' + whenStr(new Date(remoteT).toISOString()) + '): ' + (rs.expenses || []).length + ' gastos. Se reemplazarán los de este equipo (' + S.expenses.length + ' gastos). ¿Cargar?')) {
-        syncSaveMeta();
+    if (remoteT <= localT) {
+      // este equipo tiene cambios que la nube no tiene: se suben
+      if (S.expenses.length > 0 && remoteT < localT && syncReady()) {
+        if (manual) { await syncPush(false); return true; }
+        scheduleSyncPush();
         return false;
       }
+      syncSaveMeta();
+      if (manual) toast('Ya tienes los datos más recientes en este equipo');
+      return false;
+    }
+    if (!manual && S.expenses.length > 0) { _pendingRemote = rs; cfg.sha = rm.sha; showSyncBanner(rs); return true; }
+    if (S.expenses.length > 0) {
+      const antes = S.expenses.length;
+      applyMerged(rs);
+      syncSaveMeta();
+      toast('Datos unidos con la nube ☁️ (' + antes + ' → ' + S.expenses.length + ' gastos)');
+      return true;
     }
     applyRemoteState(rs);
     syncSaveMeta();
-    if (manual || S.expenses.length) toast('Datos cargados de la nube ☁️');
+    if (manual) toast('Datos cargados de la nube ☁️');
     return true;
   } catch (e) {
     if (manual) toast('No se pudo bajar: ' + e.message);
@@ -279,13 +334,17 @@ async function syncConnect() {
     cfg.sha = rm.sha;
     const remoteT = rs.updatedAt || 0, localT = S.updatedAt || 0;
     if (remoteT > localT) {
-      // la nube manda: se carga (en un equipo vacío sin preguntar)
-      if (S.expenses.length > 0 && !confirm('En la nube hay datos más recientes (' + (rs.expenses || []).length + ' gastos). ¿Cargarlos aquí y reemplazar los de este equipo (' + S.expenses.length + ' gastos)?')) {
-        syncSaveMeta(); render(); return;
+      // la nube manda: equipo vacío → se carga tal cual; con datos → se unen (no se borra nada)
+      if (S.expenses.length > 0) {
+        const antes = S.expenses.length;
+        applyMerged(rs);
+        cfg.sha = rm.sha; syncSaveMeta(); render();
+        toast('Conectado: datos unidos ☁️ (' + antes + ' → ' + S.expenses.length + ' gastos)');
+      } else {
+        applyRemoteState(rs);
+        cfg.sha = rm.sha; syncSaveMeta(); render();
+        toast('Conectado: datos cargados de la nube ☁️ (' + S.expenses.length + ' gastos)');
       }
-      applyRemoteState(rs);
-      cfg.sha = rm.sha; syncSaveMeta(); render();
-      toast('Conectado: datos cargados de la nube ☁️ (' + S.expenses.length + ' gastos)');
       return;
     }
     if (remoteT < localT) {
@@ -431,7 +490,12 @@ document.addEventListener('click', function (ev) {
   if (act === 'syncTest') { syncDiagnose(); return; }
   if (act === 'syncDisconnect') { syncDisconnect(); return; }
   if (act === 'syncBannerLoad') {
-    if (_pendingRemote) { applyRemoteState(_pendingRemote); _pendingRemote = null; syncSaveMeta(); toast('Datos cargados de la nube ☁️'); }
+    if (_pendingRemote) {
+      const antes = S.expenses.length;
+      if (antes > 0) { applyMerged(_pendingRemote); toast('Datos unidos con la nube ☁️ (' + antes + ' → ' + S.expenses.length + ' gastos)'); }
+      else { applyRemoteState(_pendingRemote); toast('Datos cargados de la nube ☁️'); }
+      _pendingRemote = null; syncSaveMeta();
+    }
     try { apDismiss(); } catch (e) { }
     return;
   }
