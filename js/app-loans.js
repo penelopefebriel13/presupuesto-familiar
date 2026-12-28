@@ -9,7 +9,7 @@ function loanOverridesCount(l) { return l.overrides ? Object.keys(l.overrides).l
 function openLoanForm(id) {
   const l = id ? loanById(id) : null;
   LOANCTX.formId = l ? l.id : null;
-  const d = l || { name: '', principal: '', annualRate: '', months: '', startDate: PFFin.addMonthsISO(todayISO(), 1), method: 'frances', insurance: '' };
+  const d = l || { name: '', principal: '', annualRate: '', months: '', startDate: PFFin.addMonthsISO(todayISO(), 1), method: 'frances', insurance: '', payment: null };
   let html = sheetHead(l ? 'Editar préstamo' : 'Nuevo préstamo', l ? 'Cambiar monto o tasa reinicia los cálculos base; las ediciones por cuota se conservan.' : '');
   html += '<div class="field"><label>Nombre</label><input class="input" data-fk="name" type="text" value="' + esc(d.name) + '" placeholder="Ej.: Hipoteca BHD"></div>';
   html += '<div class="field"><label>Monto prestado (' + esc(curSymbol()) + ')</label><input class="input" data-fk="principal" type="text" inputmode="decimal" value="' + esc(amtStr(d.principal)) + '" placeholder="500,000"></div>';
@@ -17,6 +17,8 @@ function openLoanForm(id) {
     '<div><div class="flabel">Plazo (meses)</div><input class="input" data-fk="months" type="number" inputmode="numeric" min="1" max="600" value="' + esc(d.months) + '" placeholder="60"></div></div>';
   html += '<div class="row2"><div><div class="flabel">Fecha del primer pago</div><input class="input" data-fk="startDate" type="date" value="' + esc(d.startDate) + '"></div>' +
     '<div><div class="flabel">Seguro mensual (opcional)</div><input class="input" data-fk="insurance" type="text" inputmode="decimal" value="' + esc(amtStr(d.insurance)) + '" placeholder="0"></div></div>';
+  html += '<div class="field"><label>Cuota mensual que te cobran (opcional)</label><input class="input" data-fk="payment" type="text" inputmode="decimal" value="' + esc(amtStr(d.payment)) + '" placeholder="Déjala vacía y la app la calcula">' +
+    '<div class="hint">Si escribes la cuota que aparece en tu contrato o estado de cuenta, la tabla usa <b>esa</b> cuota y ajusta cuántas cuotas faltan. Si la dejas vacía, se calcula con el monto, la tasa y el plazo.</div></div>';
   html += '<div class="field"><span class="flabel">Forma de pago</span><div class="seg" data-group="method">' +
     '<button type="button" class="' + (d.method !== 'aleman' ? 'on' : '') + '" data-act="chip" data-group="method" data-val="frances">Cuota fija</button>' +
     '<button type="button" class="' + (d.method === 'aleman' ? 'on' : '') + '" data-act="chip" data-group="method" data-val="aleman">Capital fijo</button></div>' +
@@ -39,6 +41,7 @@ function readLoanForm() {
     months: sh.querySelector('[data-fk="months"]').value === '' ? null : Math.round(num(sh.querySelector('[data-fk="months"]').value)),
     startDate: sh.querySelector('[data-fk="startDate"]').value || todayISO(),
     insurance: sh.querySelector('[data-fk="insurance"]').value.trim() === '' ? 0 : PFParsers.parseAmount(sh.querySelector('[data-fk="insurance"]').value),
+    payment: (function () { const el = sh.querySelector('[data-fk="payment"]'); if (!el || el.value.trim() === '') return null; const v = PFParsers.parseAmount(el.value); return v && v > 0 ? v : null; })(),
     method: methodEl ? methodEl.getAttribute('data-val') : 'frances'
   };
 }
@@ -54,10 +57,11 @@ function updateLoanPreview() {
   const l = Object.assign({ overrides: {} }, d);
   const s = PFFin.schedule(l);
   const last = s.rows[s.rows.length - 1];
-  box.innerHTML = '<div class="kv"><dt>Cuota mensual</dt><dd class="big">' + money(s.rows[0].cuota) + '</dd>' +
+  box.innerHTML = '<div class="kv"><dt>' + (d.payment > 0 ? 'Cuota pactada' : 'Cuota mensual') + '</dt><dd class="big">' + money(s.rows[0].cuota) + '</dd>' +
+    (d.payment > 0 ? '<dt>Cuota calculada con monto y plazo</dt><dd>' + money(PFFin.annuity(d.principal, d.annualRate || 0, d.months)) + '</dd>' : '') +
     '<dt>Total de intereses</dt><dd>' + money(s.totals.interest) + '</dd>' +
     '<dt>Total pagado</dt><dd>' + money(s.totals.paid) + '</dd>' +
-    '<dt>Última cuota</dt><dd>' + (last ? fmtDay(last.date, true) : '—') + ' · ' + s.rows.length + ' cuotas</dd></div>';
+    '<dt>Última cuota</dt><dd>' + (last ? fmtDay(last.date, true) : '—') + ' · ' + s.rows.length + ' cuotas' + (d.payment > 0 && s.rows.length !== d.months ? ' (plazo ajustado)' : '') + '</dd></div>';
 }
 
 function saveLoanFromForm() {
@@ -110,7 +114,7 @@ function viewPrestamo() {
 
   let html = vhead(l.name || 'Préstamo', {
     back: true,
-    sub: (Number(l.principal) ? money(Number(l.principal), 0) : '') + ' · ' + (Number(l.annualRate) || 0) + '% anual · ' + l.months + ' meses',
+    sub: (Number(l.principal) ? money(Number(l.principal), 0) : '') + ' · ' + (Number(l.annualRate) || 0) + '% anual · ' + (Number(l.payment) > 0 ? s.rows.length + ' cuotas' : l.months + ' meses'),
     right: '<button class="icon-btn" data-act="openLoanForm" data-id="' + l.id + '" aria-label="Editar préstamo">✎</button>'
   });
   html += '<div class="vbody">';
@@ -126,7 +130,7 @@ function viewPrestamo() {
     '<dl class="kv">' +
     '<dt>' + (next ? 'Próxima cuota' : 'Cuota mensual') + '</dt><dd class="big">' + money(next ? next.cuota : s.cuotaInicial) + (next && next.date ? '<br><span class="small" style="font-weight:500">' + fmtDay(next.date, true) + '</span>' : '') + '</dd>' +
     '<dt>Tasa anual</dt><dd>' + (Number(l.annualRate) || 0).toFixed(2) + '% <span class="small" style="font-weight:500">(' + ((Number(l.annualRate) || 0) / 12).toFixed(2) + '% mensual)</span></dd>' +
-    '<dt>Forma de pago</dt><dd>' + (l.method === 'aleman' ? 'Capital fijo' : 'Cuota fija') + '</dd>' +
+    '<dt>Forma de pago</dt><dd>' + (l.method === 'aleman' ? 'Capital fijo' : 'Cuota fija') + (Number(l.payment) > 0 ? ' <span class="small" style="font-weight:500">(cuota pactada)</span>' : '') + '</dd>' +
     (Number(l.insurance) > 0 ? '<dt>Seguro mensual</dt><dd>' + money(l.insurance) + '</dd>' : '') +
     '<dt>Total de intereses</dt><dd>' + money(s.totals.interest) + '</dd>' +
     '<dt>Total a pagar</dt><dd>' + money(s.totals.paid + 0) + '</dd>' +
@@ -147,7 +151,7 @@ function viewPrestamo() {
   if (linkedAcc) {
     html += '<div style="margin:6px 2px 0;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
       '<button class="link-btn" data-act="openAcc" data-id="' + linkedAcc.id + '">Editar banco y fecha de pago</button>' +
-      '<button class="link-btn" data-act="openLoanForm" data-id="' + l.id + '">Editar tasa y plazo</button></div>';
+      '<button class="link-btn" data-act="openLoanForm" data-id="' + l.id + '">Editar tasa, plazo o cuota</button></div>';
   }
 
   if (s.warnings && s.warnings.length) {

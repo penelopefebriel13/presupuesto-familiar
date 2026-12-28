@@ -44,10 +44,13 @@
     const insurance = Math.max(0, Number(loan.insurance) || 0);
     let balance = Math.max(0, Number(loan.principal) || 0);
     let rate = Number(loan.annualRate) || 0;
-    let cuotaPlan = annuity(balance, rate, n); // cuota fija vigente (método francés)
+    // cuota pactada (opcional): si viene, manda ella y el plazo se ajusta solo
+    const agreed = Math.max(0, Number(loan.payment) || 0);
+    let cuotaPlan = agreed > 0 ? agreed : annuity(balance, rate, n); // cuota fija vigente (método francés)
+    const maxRows = agreed > 0 ? Math.max(n, 600) : n;
     const rows = [];
     const warnings = [];
-    for (let k = 1; k <= n; k++) {
+    for (let k = 1; k <= maxRows; k++) {
       if (balance <= 0.004) break;
       const o = ov[k] || {};
       let effRate = rate;
@@ -56,7 +59,7 @@
         effRate = Number(o.rate);
         if (o.rateScope !== 'once') {
           rate = effRate;
-          cuotaPlan = annuity(balance, rate, n - k + 1); // reajusta al plazo restante
+          cuotaPlan = agreed > 0 ? agreed : annuity(balance, rate, n - k + 1); // reajusta al plazo restante (salvo cuota pactada)
         }
       }
       const hasInt = o.interest !== undefined && o.interest !== null && o.interest !== '';
@@ -71,7 +74,7 @@
       if (plannedPrincipal < 0) warnings.push({ row: k, type: 'negativa' });
       const extra = Math.max(0, Number(o.extra) || 0);
       let regular = plannedPrincipal;
-      if (k === n) regular = balance - Math.min(extra, balance); // última cuota cierra el saldo
+      if (k === maxRows) regular = balance - Math.min(extra, balance); // última cuota cierra el saldo
       if (regular > balance) regular = balance;
       let extraApplied = Math.min(extra, balance - regular);
       if (extraApplied < 0) extraApplied = 0;

@@ -295,8 +295,9 @@ function openAccSheet(id, prefill) {
     html += '<div class="field">' + text2('Número de préstamo o cuenta (completo)', 'acctNo', 'Ej.: 001-2345678-9', d.acctNo) + '</div>';
     if (linked) {
       html += '<div class="row2" style="margin-top:2px">' + text2('Banco o acreedor', 'bank', 'BHD, Popular…', d.bank) + text2('Fecha de pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
-      html += '<div class="help">Balance a la fecha: <b>' + money(accBalance(a)) + '</b> (lo calcula la tabla de amortización). Tasa ' + (Number(linked.annualRate) || 0) + '% anual · ' + linked.months + ' meses.</div>' +
-        '<div class="btn-row"><button class="btn sm block" data-act="openLoanGo" data-id="' + linked.id + '">Ver tabla de amortización</button></div>';
+      html += '<div class="help">Balance a la fecha: <b>' + money(accBalance(a)) + '</b> (lo calcula la tabla de amortización). Tasa ' + (Number(linked.annualRate) || 0) + '% anual · ' + linked.months + ' meses · cuota ' + money(PFFin.loanSummary(linked, todayISO()).cuotaInicial) + (Number(linked.payment) > 0 ? ' (pactada)' : '') + '.</div>' +
+        '<div class="btn-row"><button class="btn sm block" data-act="openLoanGo" data-id="' + linked.id + '">Ver tabla de amortización</button></div>' +
+        '<div style="text-align:center;margin-top:6px"><button class="link-btn" data-act="openLoanForm" data-id="' + linked.id + '">Editar monto, tasa, plazo o cuota del préstamo</button></div>';
     } else {
       html += '<div class="row2" style="margin-top:2px">' + text2('Banco o acreedor', 'bank', 'BHD, Popular…', d.bank) + text2('Fecha de pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
       html += '<div class="row2">' + money2('Balance a la fecha (saldo pendiente)', 'balance', '0', d.balance) + money2('Tasa anual (%)', 'rate', '18', d.rate) + '</div>';
@@ -421,6 +422,7 @@ function saveAccFromSheet(id) {
     const loan = {
       id: uid(), name: acc.name, principal: Number(acc.balance), annualRate: Number(acc.rate),
       months: months, startDate: PFFin.addMonthsISO(todayISO(), 1),
+      payment: Number(acc.payment) > 0 ? Number(acc.payment) : null,
       method: 'frances', insurance: 0, overrides: {}, createdAt: Date.now()
     };
     S.loans.push(loan);
@@ -456,6 +458,7 @@ function linkAccountToLoan(loan) {
     acc.name = loan.name || acc.name;
     acc.rate = loan.annualRate;
     acc.months = loan.months;
+    acc.payment = loan.payment || null;
     return acc;
   }
   acc = {
