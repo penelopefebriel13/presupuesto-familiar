@@ -1,5 +1,5 @@
 /* Presupuesto Familiar — service worker: caché para funcionar sin internet */
-const CACHE = 'pf-v6';
+const CACHE = 'pf-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -36,6 +36,23 @@ self.addEventListener('fetch', function (e) {
   let url;
   try { url = new URL(req.url); } catch (err) { return; }
   if (url.origin !== self.location.origin) return;
+
+  // la página (index.html) siempre se busca primero en la red: así la app instalada ve la versión nueva al abrir
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req).then(function (res) {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
+        }
+        return res;
+      }).catch(function () {
+        return caches.match('./index.html');
+      })
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(function (hit) {
       if (hit) return hit;
@@ -46,7 +63,6 @@ self.addEventListener('fetch', function (e) {
         }
         return res;
       }).catch(function () {
-        if (req.mode === 'navigate') return caches.match('./index.html');
         return new Response('Sin conexión', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
       });
     })

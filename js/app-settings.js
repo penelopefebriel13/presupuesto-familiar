@@ -13,6 +13,7 @@ function viewAjustes() {
     '<button class="row" data-act="go" data-view="importar"><span class="ricon">⇪</span><span class="rmain"><span class="rtitle">Importar estado de cuenta</span><span class="rsub">OFX, QFX, CSV o texto pegado</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="applepay"><span class="ricon">📲</span><span class="rmain"><span class="rtitle">Apple Pay</span><span class="rsub">Registro automático al pagar con el iPhone</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="respaldo"><span class="ricon">💾</span><span class="rmain"><span class="rtitle">Respaldo y datos</span><span class="rsub">' + total + ' gasto' + (total === 1 ? '' : 's') + ' · ' + S.loans.length + ' préstamo' + (S.loans.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="forceUpdate"><span class="ricon">🔄</span><span class="rmain"><span class="rtitle">Actualizar la app</span><span class="rsub">Descargar la última versión publicada (' + esc(BUILD) + ')</span></span><span style="color:var(--muted)">›</span></button>' +
     '</div>';
 
   html += '<div class="card" style="margin-top:12px"><div class="flabel">Moneda base</div>' +
@@ -27,7 +28,7 @@ function viewAjustes() {
   html += '<div class="card" style="margin-top:12px"><b>Instalar en el iPhone</b>' +
     '<ol class="steps"><li>Abra esta dirección en <b>Safari</b>.</li><li>Toca <b>Compartir</b> (el cuadro con la flecha hacia arriba) y luego <b>Agregar a pantalla de inicio</b>.</li><li>Ábrela desde el ícono: se ve como una app y funciona sin internet.</li></ol>' +
     '<div class="small" style="margin-top:8px">Todo se guarda en este dispositivo, sin cuentas ni servidores. Si usa Safari y además la app instalada, son dos almacenamientos separados: use uno solo o exporte respaldo.</div></div>';
-  html += '<p class="small" style="margin:16px 2px 0">Presupuesto Familiar · versión 1.0</p>';
+  html += '<p class="small" style="margin:16px 2px 0">Presupuesto Familiar · versión 1.0 · ' + esc(BUILD) + '</p>';
   html += '</div>';
   return html;
 }
@@ -211,6 +212,7 @@ document.addEventListener('click', function (ev) {
   const act = el.getAttribute('data-act');
   switch (act) {
     case 'tab': case 'go': go(el.getAttribute('data-view')); break;
+    case 'forceUpdate': hardUpdate(); break;
     case 'back': back(); break;
     case 'closeSheet': closeSheet(); break;
     case 'backdrop': if (ev.target === el) closeSheet(); break;
@@ -418,6 +420,27 @@ function handleDeepLink() {
 }
 
 /* ---------- inicio ---------- */
+/* borra la caché y recarga para bajar la última versión publicada */
+function hardUpdate() {
+  toast('Buscando la última versión…');
+  const done = function () { location.reload(); };
+  try {
+    if (window.caches && caches.keys) {
+      caches.keys()
+        .then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); })
+        .then(function () {
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            return navigator.serviceWorker.getRegistrations().then(function (rs) {
+              return Promise.all(rs.map(function (r) { return r.update(); }));
+            });
+          }
+        })
+        .then(done).catch(done);
+      setTimeout(done, 2500);
+    } else done();
+  } catch (e) { done(); }
+}
+
 function init() {
   render();
   handleDeepLink();
@@ -430,7 +453,20 @@ function init() {
     }, 320);
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    try { navigator.serviceWorker.register('sw.js').catch(function () { }); } catch (e) { }
+    const had = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    // si un service worker nuevo toma el control, recargar una sola vez para ver la versión nueva
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!had || reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      const check = function () { try { reg.update(); } catch (e) { } };
+      // la app instalada no recarga al reabrirse: preguntar por cambios al volver al frente
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
+      window.addEventListener('focus', check);
+    }).catch(function () { });
   }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
