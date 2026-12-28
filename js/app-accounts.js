@@ -247,6 +247,54 @@ function viewCuentas() {
   return html;
 }
 
+/* ---------- corte de tarjeta: último corte, próximo corte, consumo del período ---------- */
+function cardCutInfo(acc, today) {
+  const d = Math.round(Number(acc && acc.cutDay) || 0);
+  if (!d || !acc) return null;
+  const t = today || todayISO();
+  const nextCut = nextDueDate(d, t);                       // próximo corte (hoy o después)
+  const nc = new Date(nextCut + 'T12:00:00');
+  const pm = new Date(nc.getFullYear(), nc.getMonth() - 1, 1);   // mes del corte anterior
+  const dd = Math.min(d, new Date(pm.getFullYear(), pm.getMonth() + 1, 0).getDate());
+  const lastCut = pm.getFullYear() + '-' + pad2(pm.getMonth() + 1) + '-' + pad2(dd);
+  const spent = {};
+  (S.expenses || []).forEach(e => {
+    if (e.accId !== acc.id) return;
+    if (!(String(e.date || '') > lastCut)) return;
+    const c = e.currency || baseCur();
+    spent[c] = round2((spent[c] || 0) + (Number(e.amount) || 0));
+  });
+  const bal = accBalances(acc);
+  const est = {};
+  Object.keys(bal).forEach(c => { est[c] = round2((Number(bal[c]) || 0) + (spent[c] || 0)); });
+  Object.keys(spent).forEach(c => { if (est[c] === undefined) est[c] = round2(spent[c]); });
+  const dueDate = acc.dueDay ? nextDueDate(acc.dueDay, nextCut) : null;
+  return { lastCut: lastCut, nextCut: nextCut, dueDate: dueDate, spent: spent, bal: bal, est: est, daysToCut: daysBetween(t, nextCut) };
+}
+function curJoin(map, dec) {
+  return Object.keys(map || {}).filter(c => Number(map[c]) !== 0).map(c => money(map[c], dec === undefined ? 2 : dec, c)).join(' · ');
+}
+function cardCutBlock(acc) {
+  const info = cardCutInfo(acc);
+  if (!info) return '';
+  const days = info.daysToCut;
+  return '<div class="card" style="margin-top:10px; padding:10px 12px">' +
+    '<b>Al corte</b>' +
+    '<div class="small" style="margin-top:4px">Último corte: ' + esc(fmtDay(info.lastCut, true)) +
+    ' · Próximo: <b>' + esc(fmtDay(info.nextCut, true)) + '</b> (' + (days === 0 ? 'hoy' : days === 1 ? 'mañana' : 'en ' + days + ' días') + ')' +
+    (info.dueDate ? ' · vence pago: ' + esc(fmtDay(info.dueDate, true)) : '') + '</div>' +
+    '<div class="small" style="margin-top:4px">Consumo desde el último corte: <b>' + esc(curJoin(info.spent) || 'sin gastos registrados') + '</b></div>' +
+    '<div class="small">Estimado al corte (saldo + consumo): <b>' + esc(curJoin(info.est) || money(0, 2)) + '</b></div>' +
+    '</div>';
+}
+function cardOwedLine(acc, info, cur) {
+  if (!acc || !info) return '';
+  const b = Number((info.bal || {})[cur]) || 0;
+  const e = Number((info.est || {})[cur]) || 0;
+  const otros = Object.keys(info.bal || {}).filter(c => c !== cur && Number(info.bal[c])).map(c => money(info.bal[c], 2, c)).join(' · ');
+  return 'Debes hoy en ' + acc.name + ': ' + money(b, 2, cur) + ' (al próximo corte ' + fmtDay(info.nextCut, true) + ', estimado ' + money(e, 2, cur) + ')' + (otros ? ' · además ' + otros : '') + '.';
+}
+
 /* ---------- hoja de cuenta ---------- */
 function openAccSheet(id, prefill) {
   const a = id ? accById(id) : null;
@@ -284,6 +332,7 @@ function openAccSheet(id, prefill) {
     });
     html += '<div class="row2">' + text2('Fecha de corte (día)', 'cutDay', '1–31', d.cutDay) + text2('Vencimiento del pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
     html += '<div class="hint">Balance a la fecha: ' + esc(fmtDay(todayISO(), true)) + '. Cada moneda de la tarjeta lleva su propio balance a pagar y su propio límite de crédito.</div>';
+    if (a && d.cutDay) html += cardCutBlock(a);
     html += '<label class="check"><input type="checkbox" data-fk="installments"' + (d.installments ? ' checked' : '') + '><span>Se puede usar a plazos (cuotas)</span></label>';
     html += '<div class="field" style="margin-top:8px">' + money2('Interés a plazos (% anual, si aplica)', 'instRate', '0 = sin interés', d.instRate) + '</div>';
   } else if (type === 'corriente' || type === 'ahorro' || type === 'debito') {

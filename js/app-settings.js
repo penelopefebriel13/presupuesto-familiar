@@ -278,6 +278,8 @@ document.addEventListener('click', function (ev) {
     case 'fxRefresh': refreshFxRates(true); break;
     case 'openTransfer': openTransferSheet(); break;
     case 'saveTransfer': saveTransferFromSheet(); break;
+    case 'payCardFull': payCardFull(el.getAttribute('data-id')); break;
+    case 'cardCutPay': { const id = el.getAttribute('data-id'); apDismiss(); openTransferSheet({ kind: 'ccpay', toId: id }); break; }
     case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
     case 'deleteTransfer': deleteTransfer(el.getAttribute('data-id')); break;
     case 'openRec': openRecurringSheet(el.getAttribute('data-id'), el.getAttribute('data-kind') ? { kind: el.getAttribute('data-kind') } : null); break;
@@ -564,6 +566,8 @@ function init() {
   handleDeepLink();
   // aviso de presupuesto (80% / 100%) una sola vez por categoría y mes al abrir la app
   setTimeout(function () { try { if (typeof budgetNotifyOnOpen === 'function') budgetNotifyOnOpen(); } catch (e) { } }, 700);
+  // aviso de corte de tarjeta (2 días antes o el mismo día)
+  setTimeout(function () { try { if (typeof cardCutNotifyOnOpen === 'function') cardCutNotifyOnOpen(); } catch (e) { } }, 1600);
   // sincronización: si hay datos más recientes en la nube, ofrecerlos
   setTimeout(function () { try { if (typeof syncOnOpen === 'function') syncOnOpen(); } catch (e) { } }, 1200);
   // con el teclado abierto, subir el campo enfocado para que no lo tape (hojas en iPhone)

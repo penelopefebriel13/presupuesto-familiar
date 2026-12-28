@@ -81,6 +81,10 @@ function openTransferSheet(preset) {
   const curs = (to && to.type === 'credito') ? accCurrencies(to) : [baseCur()];
   const cur = curs.indexOf(p.cur) >= 0 ? p.cur : curs[0];
   const linked = to && to.type === 'prestamo' && !!to.loanId;
+  const isCC = !!(to && to.type === 'credito');
+  const ccInfo = isCC && typeof cardCutInfo === 'function' ? cardCutInfo(to, todayISO()) : null;
+  const owedCur = ccInfo ? round2(Number((ccInfo.bal || {})[cur]) || 0) : 0;
+  const preAmt = (p.amount === undefined || p.amount === null || p.amount === '') ? ((kind === 'ccpay' && owedCur > 0) ? owedCur : '') : p.amount;
 
   let html = sheetHead('Transferencia o pago', 'Mueve saldo entre tus cuentas sin registrar un gasto');
   html += '<div class="field"><span class="flabel">¿Qué vas a hacer?</span><div class="chips" data-group="tkind">' +
@@ -94,7 +98,11 @@ function openTransferSheet(preset) {
     tos.map(a => '<option value="' + a.id + '"' + (a.id === toId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') + '</select></div></div>';
 
   html += '<div class="field" style="margin-top:12px"><div class="amount-wrap"><span class="cur">' + esc(curSym(cur)) + '</span>' +
-    '<input data-fk="tamount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(p.amount === undefined || p.amount === null ? '' : String(p.amount)) + '" aria-label="Monto"></div></div>';
+    '<input data-fk="tamount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(preAmt === '' ? '' : String(preAmt)) + '" aria-label="Monto"></div></div>';
+  if (isCC && ccInfo) {
+    html += '<div class="hint" id="trOwed" style="margin-top:-4px">' + esc(cardOwedLine(to, ccInfo, cur)) + '</div>' +
+      '<div class="btn-row" style="margin-top:8px"><button class="btn sm" data-act="payCardFull" data-id="' + to.id + '">Pagar todo lo que debo de esta tarjeta</button></div>';
+  }
 
   if (curs.length > 1) {
     html += '<div class="field"><span class="flabel">Moneda del pago</span><div class="chips" data-group="tcur">' +
@@ -129,6 +137,24 @@ function updTransferHint() {
   const from = accById(f.fromId), to = accById(f.toId);
   const cur = f.cur || ((to && to.type === 'credito') ? (accCurrencies(to)[0] || baseCur()) : baseCur());
   box.textContent = transferHint(from, to, cur, to && to.type === 'prestamo' && !!to.loanId);
+  const owed = document.getElementById('trOwed');
+  if (owed && to && to.type === 'credito' && typeof cardCutInfo === 'function') {
+    const info = cardCutInfo(to, todayISO());
+    if (info) owed.textContent = cardOwedLine(to, info, cur);
+  }
+}
+
+/* pagar el saldo completo de la tarjeta (rellena el monto con lo que se debe en la moneda elegida) */
+function payCardFull(id) {
+  const f = transferSheetRead();
+  if (!f) return;
+  const to = accById(id);
+  if (!to) return;
+  const cur = f.cur || ((accCurrencies(to)[0]) || baseCur());
+  const info = cardCutInfo(to, todayISO());
+  const owed = round2(Number((info && info.bal || {})[cur]) || 0);
+  if (!(owed > 0)) { toast('Esa tarjeta no tiene saldo pendiente en ' + cur); return; }
+  openTransferSheet(Object.assign({}, f, { kind: 'ccpay', toId: id, cur: cur, amount: owed }));
 }
 function changeTransferKind(kind) {
   const cur = transferSheetRead();
@@ -639,6 +665,41 @@ function dueItems(daysAhead) {
     .filter(x => x.date && daysBetween(today, x.date) <= ahead && daysBetween(today, x.date) >= -400)
     .map(x => Object.assign(x, { days: daysBetween(today, x.date) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/* aviso de corte de tarjeta de crédito (2 días antes o el mismo día), una vez por corte */
+function showCardCutBanner(a, info) {
+  const box = document.getElementById('apBanner');
+  if (!box) return;
+  const estTxt = Object.keys(info.est).filter(c => Number(info.est[c]) !== 0).map(c => money(info.est[c], 2, c)).join(' · ') || money(0, 2);
+  const spentTxt = Object.keys(info.spent).filter(c => Number(info.spent[c]) !== 0).map(c => money(info.spent[c], 2, c)).join(' · ') || 'sin gastos en el período';
+  const when = info.daysToCut === 0 ? 'corta hoy' : ('corta en ' + info.daysToCut + ' día' + (info.daysToCut === 1 ? '' : 's'));
+  box.innerHTML = '<div class="apb">' +
+    '<div class="apb-head"><b>💳 ' + esc(a.name) + ' · ' + when + '</b><button class="x" data-act="apDismiss" aria-label="Cerrar">✕</button></div>' +
+    '<div class="apb-amt">' + esc(estTxt) + '</div>' +
+    '<div class="rsub">Estimado al corte del ' + esc(fmtDay(info.nextCut, true)) + ' · consumo del período: ' + esc(spentTxt) + (info.dueDate ? ' · vence ' + esc(fmtDay(info.dueDate, true)) : '') + '</div>' +
+    '<div class="btn-row" style="margin-top:10px"><button class="btn primary sm" data-act="cardCutPay" data-id="' + a.id + '">Pagar tarjeta</button><button class="btn sm" data-act="apDismiss">Entendido</button></div>' +
+    '</div>';
+  box.classList.add('show');
+  try { positionToast(); } catch (e) { }
+}
+function cardCutNotifyOnOpen() {
+  const today = todayISO();
+  S.settings.cardCutNotified = S.settings.cardCutNotified || {};
+  const notify = S.settings.cardCutNotified;
+  const cards = S.accounts.filter(a => a.type === 'credito' && a.cutDay);
+  for (let i = 0; i < cards.length; i++) {
+    const a = cards[i];
+    const info = cardCutInfo(a, today);
+    if (!info) continue;
+    if (info.daysToCut < 0 || info.daysToCut > 2) continue;
+    const key = a.id + '|' + info.nextCut;
+    if (notify[key]) continue;
+    notify[key] = true;
+    saveState();
+    showCardCutBanner(a, info);
+    return;
+  }
 }
 
 /* tarjeta de Inicio con los pagos más cercanos */
