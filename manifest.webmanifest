@@ -1,0 +1,18 @@
+{
+  "name": "Presupuesto Familiar",
+  "short_name": "Presupuesto",
+  "description": "Presupuesto y gastos de la familia: registro manual y con Apple Pay, importación de estados de cuenta, reporte semanal por categoría, préstamos con tabla de amortización e impuestos de RD.",
+  "lang": "es-DO",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f5f7",
+  "theme_color": "#0e9f6e",
+  "icons": [
+    { "src": "icons/icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

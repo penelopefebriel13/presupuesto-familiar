@@ -1,0 +1,390 @@
+/* Presupuesto Familiar — ajustes, Apple Pay, respaldo, eventos e inicio */
+'use strict';
+
+/* ---------- Ajustes ---------- */
+function viewAjustes() {
+  const total = S.expenses.length;
+  let html = vhead('Ajustes', { back: true, right: '' });
+  html += '<div class="vbody">';
+  html += '<div class="rows">' +
+    '<button class="row" data-act="go" data-view="reporte"><span class="ricon">📊</span><span class="rmain"><span class="rtitle">Reporte semanal</span><span class="rsub">Gastos por categoría, listo para correo</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="categorias"><span class="ricon">🗂️</span><span class="rmain"><span class="rtitle">Categorías y presupuestos</span><span class="rsub">Básicas + las tuyas · topes mensuales</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="cuentas"><span class="ricon">💳</span><span class="rmain"><span class="rtitle">Cuentas y tarjetas</span><span class="rsub">' + S.accounts.length + ' cuenta' + (S.accounts.length === 1 ? '' : 's') + ' registrada' + (S.accounts.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="importar"><span class="ricon">⇪</span><span class="rmain"><span class="rtitle">Importar estado de cuenta</span><span class="rsub">OFX, QFX, CSV o texto pegado</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="applepay"><span class="ricon">📲</span><span class="rmain"><span class="rtitle">Apple Pay</span><span class="rsub">Automatización con Atajos</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="go" data-view="respaldo"><span class="ricon">💾</span><span class="rmain"><span class="rtitle">Respaldo y datos</span><span class="rsub">' + total + ' gasto' + (total === 1 ? '' : 's') + ' · ' + S.loans.length + ' préstamo' + (S.loans.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
+    '</div>';
+
+  html += '<div class="card" style="margin-top:12px"><div class="flabel">Moneda</div>' +
+    '<select class="input" data-fk="currency">' +
+    [['DOP', 'Peso dominicano (RD$)'], ['USD', 'Dólar (US$)'], ['EUR', 'Euro (€)']].map(x => '<option value="' + x[0] + '"' + (S.settings.currency === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
+    '</select><div class="hint">Cambia solo cómo se muestran los montos; no convierte los valores.</div></div>';
+
+  html += '<div class="card" style="margin-top:12px"><b>Instalar en el iPhone</b>' +
+    '<ol class="steps"><li>Abra esta dirección en <b>Safari</b>.</li><li>Toca <b>Compartir</b> (el cuadro con la flecha hacia arriba) y luego <b>Agregar a pantalla de inicio</b>.</li><li>Ábrela desde el ícono: se ve como una app y funciona sin internet.</li></ol>' +
+    '<div class="small" style="margin-top:8px">Todo se guarda en este dispositivo, sin cuentas ni servidores. Si usa Safari y además la app instalada, son dos almacenamientos separados: use uno solo o exporte respaldo.</div></div>';
+  html += '<p class="small" style="margin:16px 2px 0">Presupuesto Familiar · versión 1.0</p>';
+  html += '</div>';
+  return html;
+}
+
+/* ---------- Apple Pay ---------- */
+function apBaseUrl() {
+  if (location.protocol === 'http:' || location.protocol === 'https:') return location.origin + location.pathname;
+  return 'https://SU-DIRECCION/';
+}
+function apTemplate() { return apBaseUrl() + '?ap=Importe&c=Comercio'; }
+function apExample() { return apBaseUrl() + '?ap=1250.00&c=Supermercado%20Bravo'; }
+
+function viewApplePay() {
+  let html = vhead('Apple Pay', { back: true, right: '' });
+  html += '<div class="vbody">';
+  html += '<div class="card"><h2 style="font-size:17px">Registrar lo que pagas con Apple Pay</h2>' +
+    '<div class="small" style="margin-top:4px">Apple no deja que una app lea las compras de la billetera. El puente es una automatización de <b>Atajos</b>: cada vez que pagas con Apple Pay, el iPhone abre esta app con el monto y el comercio ya escritos y solo confirmas la categoría.</div>' +
+    '<ol class="steps">' +
+    '<li>Abre <b>Atajos</b> → pestaña <b>Automatización</b> → <b>＋</b> → busca <b>Transacción</b> (en algunas versiones aparece como «Apple Pay» o dentro de «Notificación»).</li>' +
+    '<li>Elige <b>Mis tarjetas</b> (o «Cualquier tarjeta») y el tipo <b>Compra</b>. Deja <b>Ejecutar inmediatamente</b>.</li>' +
+    '<li>Agrega la acción <b>Abrir URL</b> y pega esta dirección:</li>' +
+    '</ol>' +
+    '<div class="urlbox"><code>' + esc(apTemplate()) + '</code></div>' +
+    '<ol class="steps" start="4">' +
+    '<li>En la URL toca la palabra <b>Importe</b>, bórrala y en su lugar inserta la variable <b>Importe</b> (o Monto) de la transacción: en el teclado de Atajos toca «Variable…» y elige «Importe» o «Detalles de la transacción». Haz lo mismo con la palabra <b>Comercio</b> usando la variable <b>Comercio</b>. La URL debe quedar con la forma <code>?ap=[Importe]&amp;c=[Comercio]</code>.</li>' +
+    '<li>Guarda. La próxima compra con Apple Pay abrirá esta app con el gasto listo: revisa la categoría y toca <b>Guardar gasto</b>.</li>' +
+    '</ol>' +
+    '<div class="help">Si tu versión de iOS no muestra la automatización de Transacción, o prefieres no configurarla, usa el botón <b>Apple Pay</b> en Inicio: dos toques y queda el gasto registrado con la cuenta «Apple Pay».</div>' +
+    '</div>';
+
+  html += '<div class="card" style="margin-top:12px"><b>Probar ahora</b>' +
+    '<div class="small" style="margin-top:4px">Así se verá la app cuando la abra el Atajo, con un monto y un comercio de ejemplo.</div>' +
+    '<div class="btn-row"><button class="btn sm" data-act="copyAP">Copiar dirección</button><button class="btn primary sm" data-act="testApplePay">Abrir pantalla de prueba</button></div>' +
+    '<div class="small" style="margin-top:10px">Formato de la dirección: <code>?ap=</code> (monto) y <code>c=</code> (comercio, opcional). Ejemplo: <code>' + esc(apExample()) + '</code></div></div>';
+
+  html += '<div class="card" style="margin-top:12px"><b>Cómo trabaja por detrás</b>' +
+    '<ul class="steps"><li>Cada pago con Apple Pay dispara la automatización; el iPhone abre la app instalada (o Safari si aún no la instalaste).</li>' +
+    '<li>La app lee el monto y el comercio, elige la cuenta «Apple Pay» y abre la hoja de registro.</li>' +
+    '<li>Al guardar, ese gasto entra al presupuesto del mes con la etiqueta Apple Pay; no se puede duplicar por accidente porque la hoja exige confirmación.</li></ul></div>';
+  html += '</div>';
+  return html;
+}
+
+/* ---------- Respaldo ---------- */
+function downloadFile(name, content, type) {
+  try {
+    const blob = new Blob([content], { type: type || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch (e) { toast('No se pudo descargar: ' + e.message); }
+}
+
+function exportJson() {
+  downloadFile('respaldo-presupuesto-' + todayISO() + '.json', JSON.stringify(S, null, 2), 'application/json');
+  toast('Respaldo descargado');
+}
+
+function csvCell(v) {
+  const s = String(v === null || v === undefined ? '' : v);
+  return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function exportCsv() {
+  const rows = [['Fecha', 'Descripcion', 'Categoria', 'Cuenta', 'Monto', 'Incluye ITBIS', 'Metodo', 'Nota']];
+  sortExpenses(S.expenses).forEach(e => {
+    rows.push([e.date, e.desc || '', catName(e.catId), (accById(e.accId) || {}).name || '', e.amount.toFixed(2), e.itbis ? 'Si' : 'No', e.method || 'manual', e.note || '']);
+  });
+  downloadFile('gastos-' + todayISO() + '.csv', '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv;charset=utf-8');
+  toast('CSV descargado');
+}
+
+function importJsonText(text) {
+  let st;
+  try { st = JSON.parse(text); } catch (e) { toast('El archivo no es un respaldo válido'); return; }
+  if (!st || st.v !== 1 || !Array.isArray(st.expenses) || !Array.isArray(st.categories)) { toast('El archivo no es un respaldo de esta app'); return; }
+  if (!confirm('Se reemplazarán los datos actuales (' + S.expenses.length + ' gastos, ' + S.loans.length + ' préstamos) por los del respaldo (' + st.expenses.length + ' gastos, ' + (st.loans || []).length + ' préstamos). ¿Continuar?')) return;
+  S = Object.assign(defaultState(), st);
+  S.settings = Object.assign(defaultState().settings, st.settings || {});
+  S.loans = (S.loans || []).map(l => Object.assign({ overrides: {} }, l));
+  saveState();
+  _fmtCache = {};
+  render();
+  toast('Respaldo restaurado');
+}
+
+function wipeAll() {
+  if (!confirm('Esto borra TODOS los gastos, préstamos, categorías y cuentas de este dispositivo. ¿Seguro?')) return;
+  if (!confirm('Última confirmación: ¿borrar todo? No se puede deshacer sin un respaldo.')) return;
+  try { localStorage.removeItem(LS_KEY); } catch (e) { }
+  S = defaultState();
+  saveState();
+  _fmtCache = {};
+  UI.month = monthKey(todayISO());
+  UI.view = 'inicio';
+  render();
+  toast('Datos borrados');
+}
+
+function viewRespaldo() {
+  let html = vhead('Respaldo y datos', { back: true, right: '' });
+  html += '<div class="vbody">';
+  html += '<div class="card"><b>Exportar</b>' +
+    '<div class="small" style="margin-top:4px">Guarda una copia en Archivos o iCloud. El respaldo incluye gastos, presupuestos, cuentas, préstamos y ediciones de cuotas.</div>' +
+    '<div class="btn-row"><button class="btn primary sm" data-act="exportJson">Respaldo completo (JSON)</button><button class="btn sm" data-act="exportCsv">Gastos (CSV)</button></div></div>';
+  html += '<div class="card" style="margin-top:12px"><b>Restaurar</b>' +
+    '<div class="small" style="margin-top:4px">Elige un archivo de respaldo .json exportado desde esta app.</div>' +
+    '<div class="field"><input class="input" type="file" data-fk="backupFile" accept=".json,application/json"></div></div>';
+  html += '<div class="card" style="margin-top:12px;border-color:var(--danger-soft)"><b style="color:var(--danger)">Borrar todo</b>' +
+    '<div class="small" style="margin-top:4px">Elimina los datos de este dispositivo. Exporta un respaldo antes.</div>' +
+    '<div class="btn-row"><button class="btn danger sm" data-act="wipeAll">Borrar todos los datos</button></div></div>';
+  html += '<div class="card" style="margin-top:12px"><b>Dónde están los datos</b>' +
+    '<div class="small" style="margin-top:4px">En este dispositivo, dentro del navegador (almacenamiento local). No se envían a internet ni a ningún servidor. Borrar los datos de Safari o eliminar la app del teléfono los borra: por eso conviene exportar un respaldo cada cierto tiempo.</div>' +
+    '<div class="small" style="margin-top:8px">' + S.expenses.length + ' gastos · ' + S.categories.length + ' categorías · ' + S.accounts.length + ' cuentas · ' + S.loans.length + ' préstamos</div></div>';
+  html += '</div>';
+  return html;
+}
+
+/* ---------- portapapeles ---------- */
+function copyText(txt) {
+  const fallback = function () {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      toast(ok ? 'Copiado' : 'No se pudo copiar; mantén pulsado el texto');
+    } catch (e) { toast('No se pudo copiar'); }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast('Copiado'), fallback);
+  } else fallback();
+}
+
+/* ---------- escalas ISR ---------- */
+function setScale(v) {
+  if (v === 'custom' && !(Array.isArray(S.settings.brackets) && S.settings.brackets.length)) {
+    S.settings.brackets = activeBrackets().map(b => Object.assign({}, b));
+  }
+  S.settings.scale = v;
+  saveState();
+  render();
+}
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', function (ev) {
+  const el = ev.target.closest ? ev.target.closest('[data-act]') : null;
+  if (!el) return;
+  const act = el.getAttribute('data-act');
+  switch (act) {
+    case 'tab': case 'go': go(el.getAttribute('data-view')); break;
+    case 'back': back(); break;
+    case 'closeSheet': closeSheet(); break;
+    case 'backdrop': if (ev.target === el) closeSheet(); break;
+    case 'month': UI.month = shiftMonth(UI.month, Number(el.getAttribute('data-d'))); render(); break;
+    case 'newExpense': openExpenseSheet(null); break;
+    case 'newApplePay': openApplePaySheet(); break;
+    case 'openExpense': openExpenseSheet(el.getAttribute('data-id')); break;
+    case 'saveExpense': saveExpenseFromSheet(el.getAttribute('data-id')); break;
+    case 'saveExpenseAnother': saveExpenseFromSheet('', true); break;
+    case 'deleteExpense': deleteExpense(el.getAttribute('data-id')); break;
+    case 'toggleAllMonths': UI.allMonths = !UI.allMonths; render(); break;
+    case 'filterCat': UI.cat = el.getAttribute('data-val'); render(); break;
+    case 'chip': {
+      const group = el.getAttribute('data-group');
+      const val = el.getAttribute('data-val');
+      const box = el.parentElement;
+      if (box) Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b === el); });
+      if (group === 'acc') {
+        const sel = document.querySelector('#sheetRoot [data-fk="accId"]');
+        if (sel) sel.value = val;
+      }
+      if (group === 'cat') {
+        const cb = document.querySelector('#sheetRoot [data-fk="itbis"]');
+        if (cb) cb.checked = el.getAttribute('data-itbis') === '1';
+      }
+      if (group === 'method') updateLoanPreview();
+      if (group === 'scope') updateRowPreview();
+      break;
+    }
+    case 'pickEmoji': {
+      const inp = document.querySelector('#sheetRoot [data-fk="emoji"]');
+      if (inp) inp.value = el.getAttribute('data-val');
+      break;
+    }
+    case 'openCat': openCatSheet(el.getAttribute('data-id')); break;
+    case 'saveCat': saveCatFromSheet(el.getAttribute('data-id')); break;
+    case 'deleteCat': deleteCat(el.getAttribute('data-id')); break;
+    case 'openAcc': openAccSheet(el.getAttribute('data-id')); break;
+    case 'saveAcc': saveAccFromSheet(el.getAttribute('data-id')); break;
+    case 'deleteAcc': deleteAcc(el.getAttribute('data-id')); break;
+    case 'openLoanForm': openLoanForm(el.getAttribute('data-id')); break;
+    case 'saveLoan': saveLoanFromForm(); break;
+    case 'deleteLoan': deleteLoan(el.getAttribute('data-id')); break;
+    case 'openLoan': openLoan(el.getAttribute('data-id')); break;
+    case 'openLoanRow': openLoanRowSheet(el.getAttribute('data-id'), el.getAttribute('data-n')); break;
+    case 'saveLoanRow': saveLoanRow(); break;
+    case 'clearLoanRow': clearLoanRow(); break;
+    case 'paidPlus': changePaid(1); break;
+    case 'paidMinus': changePaid(-1); break;
+    case 'taxTss': UI.tax.tss = el.getAttribute('data-val') === 'tss'; S.settings.salaryMode = UI.tax.tss ? 'tss' : 'base'; saveState(); render(); break;
+    case 'taxItbisMode': UI.tax.itbisMode = el.getAttribute('data-val'); render(); break;
+    case 'impPasteGo': {
+      const ta = document.querySelector('#view [data-fk="impPaste"]');
+      const acc = document.querySelector('#view [data-fk="impAcc"]');
+      const st = ensureImp();
+      if (acc) st.accountId = acc.value;
+      processRaw(ta ? ta.value : '');
+      render();
+      break;
+    }
+    case 'impOrder': ensureImp().order = el.getAttribute('data-val'); render(); break;
+    case 'impReset': impReset(); break;
+    case 'impSeeTxns': txnsFromMap(); break;
+    case 'impCommit': impCommit(); break;
+    case 'copyAP': copyText(apTemplate()); break;
+    case 'testApplePay': openApplePaySheet({ amount: 1250, desc: 'Supermercado Bravo' }); break;
+    case 'newCatInline': addCategoryInline(); break;
+    case 'week': UI.weekStart = isoAddDays(UI.weekStart || weekStartOf(todayISO()), 7 * Number(el.getAttribute('data-d'))); render(); break;
+    case 'weekToday': UI.weekStart = weekStartOf(todayISO()); render(); break;
+    case 'copyReport': copyText(weeklyReportText()); break;
+    case 'shareReport': shareWeek(); break;
+    case 'csvReport': exportWeekCsv(); break;
+    case 'exportJson': exportJson(); break;
+    case 'exportCsv': exportCsv(); break;
+    case 'wipeAll': wipeAll(); break;
+  }
+});
+
+document.addEventListener('input', function (ev) {
+  const t = ev.target;
+  const fk = t.getAttribute && t.getAttribute('data-fk');
+  if (!fk) return;
+  if (fk === 'search') {
+    UI.q = t.value;
+    const g = document.getElementById('glist');
+    if (g) g.innerHTML = gastosListHtml();
+    return;
+  }
+  if (fk === 'bruto') { UI.tax.bruto = t.value; updateTaxOutputs(); return; }
+  if (fk === 'itbisAmt') { UI.tax.itbisAmt = t.value; updateTaxOutputs(); return; }
+  if (fk === 'itbisRate') { const v = num(t.value); if (!isNaN(v) && v >= 0 && v < 100) { S.settings.itbis = v; saveState(); updateTaxOutputs(); } return; }
+  if (fk === 'afp') { const v = num(t.value); if (!isNaN(v)) { S.settings.afp = v; saveState(); updateTaxOutputs(); } return; }
+  if (fk === 'sfs') { const v = num(t.value); if (!isNaN(v)) { S.settings.sfs = v; saveState(); updateTaxOutputs(); } return; }
+  if (fk === 'brk') {
+    const btns = activeBrackets();
+    if (!Array.isArray(S.settings.brackets)) S.settings.brackets = btns.map(b => Object.assign({}, b));
+    const i = Number(t.getAttribute('data-i')), p = t.getAttribute('data-p');
+    if (S.settings.brackets[i]) {
+      if (p === 'to') S.settings.brackets[i].to = t.value.trim() === '' ? null : PFParsers.parseAmount(t.value);
+      else if (p === 'rate') S.settings.brackets[i].rate = num(t.value) || 0;
+      else S.settings.brackets[i].fixed = PFParsers.parseAmount(t.value) || 0;
+      saveState();
+      updateTaxOutputs();
+    }
+    return;
+  }
+  if (fk === 'impRowCat') {
+    const imp = UI.imp;
+    const i = Number(t.getAttribute('data-i'));
+    if (imp && imp.txns[i]) imp.txns[i].catId = t.value;
+    return;
+  }
+  if (document.getElementById('loanPreview')) updateLoanPreview();
+  if (document.getElementById('rowPreview')) updateRowPreview();
+});
+
+document.addEventListener('change', function (ev) {
+  const t = ev.target;
+  const fk = t.getAttribute && t.getAttribute('data-fk');
+  const act = t.getAttribute && t.getAttribute('data-act');
+  if (act === 'impToggle') {
+    const imp = UI.imp;
+    const i = Number(t.getAttribute('data-i'));
+    if (imp && imp.txns[i]) { imp.txns[i].include = t.checked; render(); }
+    return;
+  }
+  if (!fk) return;
+  if (fk === 'accId') {
+    const box = document.querySelector('#sheetRoot .chips[data-group="acc"]');
+    if (box) Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b.getAttribute('data-val') === t.value); });
+    return;
+  }
+  if (fk === 'scale') { setScale(t.value); return; }
+  if (fk === 'currency') { S.settings.currency = t.value; _fmtCache = {}; saveState(); render(); return; }
+  if (fk === 'impAcc') { ensureImp().accountId = t.value; return; }
+  if (fk === 'impFile') {
+    const f = t.files && t.files[0];
+    if (!f) return;
+    const st = ensureImp();
+    st.fileName = f.name;
+    const acc = document.querySelector('#view [data-fk="impAcc"]');
+    if (acc) st.accountId = acc.value;
+    const rd = new FileReader();
+    rd.onload = function () { processRaw(decodeBuf(rd.result)); render(); };
+    rd.onerror = function () { toast('No se pudo leer el archivo'); };
+    rd.readAsArrayBuffer(f);
+    return;
+  }
+  if (fk === 'impBulkCat') {
+    const imp = UI.imp;
+    if (imp && t.value) { imp.txns.forEach(x => { if (x.include) x.catId = t.value; }); render(); }
+    return;
+  }
+  if (fk === 'backupFile') {
+    const f = t.files && t.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = function () { importJsonText(String(rd.result)); };
+    rd.onerror = function () { toast('No se pudo leer el archivo'); };
+    rd.readAsText(f);
+    return;
+  }
+  if (document.getElementById('loanPreview')) updateLoanPreview();
+  if (document.getElementById('rowPreview')) updateRowPreview();
+});
+
+/* ---------- enlaces de Apple Pay (?ap=monto&c=comercio) ---------- */
+function handleDeepLink() {
+  let ap = null, c = null, v = null;
+  try {
+    const q = new URLSearchParams(location.search);
+    ap = q.get('ap'); c = q.get('c'); v = q.get('v');
+    if (!ap && location.hash && location.hash.indexOf('ap=') >= 0) {
+      const hp = new URLSearchParams(location.hash.replace(/^#/, ''));
+      ap = hp.get('ap'); c = hp.get('c'); v = v || hp.get('v');
+    }
+  } catch (e) { }
+  if (v && ['reporte', 'inicio', 'gastos', 'prestamos', 'impuestos', 'importar', 'applepay', 'ajustes', 'categorias', 'cuentas', 'respaldo'].indexOf(v) >= 0) {
+    setTimeout(function () { go(v); }, 150);
+  }
+  if (ap) {
+    const amt = PFParsers.parseAmount(ap);
+    if (amt !== null && amt > 0) {
+      setTimeout(function () { openApplePaySheet({ amount: amt, desc: c || '', focusAmount: false }); }, 350);
+    }
+  }
+  if (ap || c || v) { try { history.replaceState(null, '', location.pathname); } catch (e) { } }
+}
+
+/* ---------- inicio ---------- */
+function init() {
+  render();
+  handleDeepLink();
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    try { navigator.serviceWorker.register('sw.js').catch(function () { }); } catch (e) { }
+  }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+
+/* hook de verificación (no visible en la interfaz) */
+window.__pf = {
+  state: function () { return S; },
+  ui: UI,
+  go: go, render: render,
+  openExpenseSheet: openExpenseSheet, openLoanForm: openLoanForm, openLoanRowSheet: openLoanRowSheet,
+  openCatSheet: openCatSheet, openAccSheet: openAccSheet,
+  PFFin: PFFin, PFParsers: PFParsers,
+  reportData: reportData, weeklyReportText: weeklyReportText, weeklyMailto: weeklyMailto, weekStartOf: weekStartOf,
+  isrResult: isrResult, itbisCalc: itbisCalc, money: money
+};
