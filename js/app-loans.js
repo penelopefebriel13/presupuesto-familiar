@@ -5,40 +5,6 @@ let LOANCTX = { formId: null, rowLoanId: null, rowN: null };
 
 function loanOverridesCount(l) { return l.overrides ? Object.keys(l.overrides).length : 0; }
 
-function viewPrestamos() {
-  const today = todayISO();
-  let html = vhead('Préstamos', {});
-  html += '<div class="vbody">';
-  html += '<div class="btn-row" style="margin-top:4px"><button class="btn primary block" data-act="openLoanForm">＋ Nuevo préstamo o financiamiento</button></div>';
-
-  if (!S.loans.length) {
-    html += '<div class="card" style="margin-top:14px"><div class="empty"><div class="e-ico">🏦</div>' +
-      '<p>Agrega un préstamo (hipoteca, vehículo, personal, tarjeta a plazo) y la app arma la tabla de amortización mes por mes.</p>' +
-      '<p class="small" style="margin-top:-4px">Puedes editar la tasa de cualquier mes, el monto del interés de ese mes o registrar un abono extra, y la tabla se recalcula sola.</p>' +
-      '<button class="btn primary sm" data-act="openLoanForm">＋ Agregar el primero</button></div></div>';
-  } else {
-    S.loans.forEach(l => {
-      const s = PFFin.loanSummary(l, today);
-      const pctPaid = s.rows.length ? s.paidCount / s.rows.length : 0;
-      const next = s.nextRow;
-      const edits = loanOverridesCount(l);
-      html += '<button class="card" style="display:block;width:100%;text-align:left;margin-top:12px" data-act="openLoan" data-id="' + l.id + '">' +
-        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">' +
-        '<div><div class="small">Saldo actual</div><div style="font-size:24px;font-weight:800;letter-spacing:-.02em">' + money(s.saldo) + '</div></div>' +
-        '<span class="badge ' + (s.saldo <= 0 ? 'ok' : '') + '">' + (s.saldo <= 0 ? 'Pagado' : 'Cuota ' + s.paidCount + ' de ' + s.rows.length) + '</span></div>' +
-        '<div class="rtitle" style="margin-top:8px">' + esc(l.name || 'Préstamo') + '</div>' +
-        '<div class="bar dark" style="margin-top:8px"><i style="width:' + Math.min(100, pctPaid * 100).toFixed(1) + '%"></i></div>' +
-        '<div class="small" style="margin-top:8px">' + (next ? 'Próxima: ' + fmtDay(next.date, false) + ' · cuota ' + money(next.cuota) : 'Sin cuotas pendientes') +
-        ' · tasa ' + (Number(l.annualRate) || 0) + '% anual' + (edits ? ' · ' + edits + ' cuota' + (edits === 1 ? '' : 's') + ' editada' + (edits === 1 ? '' : 's') : '') + '</div>' +
-        '</button>';
-    });
-    const totalSaldo = S.loans.reduce((a, l) => a + PFFin.loanSummary(l, today).saldo, 0);
-    html += '<div class="card tight" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center"><span class="small">Deuda total pendiente</span><b>' + money(totalSaldo) + '</b></div>';
-  }
-  html += '</div>';
-  return html;
-}
-
 /* ---------- formulario ---------- */
 function openLoanForm(id) {
   const l = id ? loanById(id) : null;
@@ -123,7 +89,7 @@ function deleteLoan(id) {
   removeLoanAccount(id);
   saveState(); closeSheet();
   UI.loanId = null;
-  go('prestamos');
+  go('cuentas');
   toast('Préstamo eliminado');
 }
 
@@ -176,6 +142,13 @@ function viewPrestamo() {
     '<button class="icon-btn" data-act="paidMinus" aria-label="Menos">−</button>' +
     '<b style="min-width:28px;text-align:center;font-size:17px">' + s.paidCount + '</b>' +
     '<button class="icon-btn" data-act="paidPlus" aria-label="Más">＋</button></div></div>';
+
+  const linkedAcc = accForLoan(l.id);
+  if (linkedAcc) {
+    html += '<div style="margin:6px 2px 0;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">' +
+      '<button class="link-btn" data-act="openAcc" data-id="' + linkedAcc.id + '">Editar banco y fecha de pago</button>' +
+      '<button class="link-btn" data-act="openLoanForm" data-id="' + l.id + '">Editar tasa y plazo</button></div>';
+  }
 
   if (s.warnings && s.warnings.length) {
     html += '<div class="card" style="margin-top:12px;background:var(--warn-soft);border-color:transparent;color:var(--warn)"><b>⚠ Cuota que no cubre los intereses</b><div class="small" style="color:inherit">Cuota' + (s.warnings.length > 1 ? 's' : '') + ' ' + s.warnings.map(w => w.row).join(', ') + ': el interés del mes supera la cuota, así que el saldo crece. Revisa la tasa o el interés de ' + (s.warnings.length > 1 ? 'esas cuotas' : 'esa cuota') + '.</div></div>';

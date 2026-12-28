@@ -1,4 +1,4 @@
-/* Presupuesto Familiar — formulario de gasto, Apple Pay y categorías */
+/* Presupuesto Familiar — formulario de gasto (moneda y cuotas), Apple Pay y categorías */
 'use strict';
 
 function topCategories() {
@@ -15,15 +15,21 @@ function amtStr(v) {
 }
 
 /* ---------- hoja de gasto (nuevo / editar / Apple Pay) ---------- */
-function openExpenseSheet(id, defaults) {
+function openExpenseSheet(id, defaults, override) {
   const e = id ? S.expenses.find(x => x.id === id) : null;
   const d = e
     ? Object.assign({}, e)
-    : Object.assign({ date: todayISO(), desc: '', amount: '', catId: '', accId: '', itbis: false, note: '', method: 'manual' }, defaults || {});
+    : Object.assign({ date: todayISO(), desc: '', amount: '', catId: '', accId: '', itbis: false, note: '', method: 'manual', cuotas: 1, currency: '' }, defaults || {});
+  if (override) Object.assign(d, override);
   const cats = topCategories();
   const payables = payableAccounts(); // solo cuentas y tarjetas con las que se paga
   if (!d.catId && cats.length) d.catId = cats[0].id;
   if (!d.accId || !payables.some(a => a.id === d.accId)) d.accId = (payables[0] || {}).id || '';
+  const acc = accById(d.accId);
+  const curList = accCurrencies(acc);
+  if (!d.currency || curList.indexOf(d.currency) < 0) d.currency = curList[0] || baseCur();
+  const multiCur = curList.length > 1;
+  const instCard = !!(acc && acc.installments);
   const isAP = d.method === 'applepay' && (!e || e.method === 'applepay');
   const title = e ? 'Editar gasto' : (isAP ? 'Registro Apple Pay' : 'Nuevo gasto');
   const itbisRate = S.settings.itbis;
@@ -33,7 +39,7 @@ function openExpenseSheet(id, defaults) {
     (isAP ? '<div class="small">Monto y comercio del pago; confirma o ajusta la categoría.</div>' : '') + '</div>' +
     '<button class="x" data-act="closeSheet" aria-label="Cerrar">✕</button></div>';
 
-  html += '<div class="field"><div class="amount-wrap"><span class="cur">' + esc(curSymbol()) + '</span>' +
+  html += '<div class="field"><div class="amount-wrap"><span class="cur">' + esc(curSym(d.currency)) + '</span>' +
     '<input data-fk="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(amtStr(d.amount)) + '" aria-label="Monto"></div></div>';
 
   html += '<div class="row2" style="margin-top:12px">' +
@@ -41,8 +47,22 @@ function openExpenseSheet(id, defaults) {
     '<div><div class="flabel">Cuenta / tarjeta</div><select class="input" data-fk="accId">' +
     (payables.length
       ? payables.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('')
-      : '<option value="">Sin cuentas: agrega una en Ajustes</option>') +
+      : '<option value="">Sin cuentas: agrega una en Cuentas</option>') +
     '</select></div></div>';
+
+  html += '<div class="field"><span class="flabel">Pagado con</span><div class="chips" data-group="acc">';
+  payables.forEach(a => {
+    html += '<button type="button" class="chip' + (a.id === d.accId ? ' on' : '') + '" data-act="chip" data-group="acc" data-val="' + a.id + '">' + accIcon(a) + ' ' + esc(a.name) + '</button>';
+  });
+  html += '</div></div>';
+
+  if (multiCur) {
+    html += '<div class="field"><span class="flabel">Moneda del pago</span><div class="chips" data-group="ecur">' +
+      curList.map(c => '<button type="button" class="chip' + (c === d.currency ? ' on' : '') + '" data-act="chip" data-group="ecur" data-val="' + c + '">' + esc(CUR_LABEL[c] || c) + '</button>').join('') +
+      '</div><div class="hint">«' + esc(acc ? acc.name : '') + '» tiene saldo en ' + curList.map(c => esc(curSym(c))).join(' y ') + '; cada moneda lleva su propio balance.</div></div>';
+  } else if (curList[0] && curList[0] !== baseCur()) {
+    html += '<div class="hint" style="margin-top:8px">«' + esc(acc ? acc.name : '') + '» opera en ' + esc(curList[0]) + ': el gasto se registra en esa moneda.</div>';
+  }
 
   html += '<div class="field"><label>Comercio o descripción</label>' +
     '<input class="input" data-fk="desc" type="text" placeholder="Ej.: Supermercado Bravo" value="' + esc(d.desc) + '" autocomplete="off" enterkeyhint="done"></div>';
@@ -55,11 +75,12 @@ function openExpenseSheet(id, defaults) {
   });
   html += '</div></div>';
 
-  html += '<div class="field"><span class="flabel">Pagado con</span><div class="chips" data-group="acc">';
-  payables.forEach(a => {
-    html += '<button type="button" class="chip' + (a.id === d.accId ? ' on' : '') + '" data-act="chip" data-group="acc" data-val="' + a.id + '">' + accIcon(a) + ' ' + esc(a.name) + '</button>';
-  });
-  html += '</div></div>';
+  if (instCard) {
+    html += '<div class="field"><div class="row2"><div><div class="flabel">¿A cuántas cuotas?</div>' +
+      '<input class="input" data-fk="cuotas" type="number" inputmode="numeric" min="1" max="120" value="' + esc(String(Number(d.cuotas) > 1 ? d.cuotas : 1)) + '"></div>' +
+      '<div style="display:flex;align-items:flex-end"><div id="cuotaHint" class="hint" style="margin:0 0 4px"></div></div></div>' +
+      '<div class="hint">1 = al contado. Con más de una cuota el gasto queda como compra a plazos de esta tarjeta' + (Number(acc.instRate) > 0 ? ' (interés ' + acc.instRate + '% anual)' : ' (sin interés)') + '.</div></div>';
+  }
 
   html += '<label class="check"><input type="checkbox" data-fk="payAP"' + (d.method === 'applepay' ? ' checked' : '') + '><span>Lo pagué con Apple Pay (desde el iPhone)</span></label>';
   html += '<label class="check"><input type="checkbox" data-fk="itbis"' + (d.itbis ? ' checked' : '') + '><span>El precio incluye ITBIS (' + itbisRate + '%)</span></label>';
@@ -72,10 +93,71 @@ function openExpenseSheet(id, defaults) {
   if (!e) html += '<div style="text-align:center;padding-bottom:4px"><button class="link-btn" data-act="saveExpenseAnother">Guardar y registrar otro</button></div>';
 
   openSheet(html);
+  updCuotaHint();
   const amtInput = document.querySelector('#sheetRoot [data-fk="amount"]');
   if (amtInput && (!e || defaults && defaults.focusAmount)) {
     setTimeout(() => { try { amtInput.focus(); } catch (err) { } }, 120);
   }
+}
+
+/* cuota mensual estimada de la compra a plazos */
+function updCuotaHint() {
+  const hint = document.getElementById('cuotaHint');
+  if (!hint) return;
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!sh) return;
+  const amtEl = sh.querySelector('[data-fk="amount"]');
+  const cuEl = sh.querySelector('[data-fk="cuotas"]');
+  const accEl = sh.querySelector('[data-fk="accId"]');
+  const amt = PFParsers.parseAmount(amtEl ? amtEl.value : '') || 0;
+  const n = Math.max(1, Math.round(num(cuEl ? cuEl.value : 1) || 1));
+  const acc = accById(accEl ? accEl.value : '');
+  const rate = acc ? Number(acc.instRate) || 0 : 0;
+  const curEl = sh.querySelector('.chip.on[data-group="ecur"]');
+  const cur = curEl ? curEl.getAttribute('data-val') : (accCurrencies(acc)[0] || baseCur());
+  if (n > 1 && amt > 0) {
+    const pay = installmentPayment(amt, rate, n);
+    hint.innerHTML = '<b>' + money(pay, 2, cur) + '</b> × ' + n + ' meses';
+  } else if (n > 1) {
+    hint.textContent = 'Escribe el monto para ver la cuota.';
+  } else {
+    hint.textContent = '';
+  }
+}
+
+/* valores escritos en la hoja (para reabrirla sin perder nada) */
+function expSheetRead() {
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!sh) return null;
+  const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
+  const chk = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.checked : false; };
+  const catEl = sh.querySelector('.chip.on[data-group="cat"]');
+  const curEl = sh.querySelector('.chip.on[data-group="ecur"]');
+  const saveBtn = sh.querySelector('[data-act="saveExpense"]');
+  return {
+    id: saveBtn ? saveBtn.getAttribute('data-id') : '',
+    amount: v('amount'), date: v('date'), desc: v('desc'), note: v('note'),
+    accId: v('accId'), catId: catEl ? catEl.getAttribute('data-val') : '',
+    itbis: chk('itbis'), payAP: chk('payAP'), cuotas: v('cuotas'),
+    currency: curEl ? curEl.getAttribute('data-val') : ''
+  };
+}
+
+/* al cambiar de cuenta: la moneda disponible y/o las cuotas cambian → reabrir la hoja */
+function changeExpenseAccount(accId) {
+  const cur = expSheetRead();
+  if (!cur) return;
+  const acc = accById(accId);
+  const list = accCurrencies(acc);
+  let currency = cur.currency;
+  if (!currency || list.indexOf(currency) < 0) currency = list[0] || baseCur();
+  const amt = PFParsers.parseAmount(cur.amount);
+  openExpenseSheet(cur.id || null, null, {
+    accId: accId, currency: currency,
+    amount: amt !== null && amt > 0 ? round2(amt) : cur.amount,
+    date: cur.date, desc: cur.desc, note: cur.note, catId: cur.catId, itbis: cur.itbis,
+    method: cur.payAP ? 'applepay' : 'manual', cuotas: cur.cuotas || 1
+  });
 }
 
 function readExpenseForm() {
@@ -92,25 +174,39 @@ function readExpenseForm() {
   const payAPEl = sh.querySelector('[data-fk="payAP"]');
   const itbis = sh.querySelector('[data-fk="itbis"]').checked;
   const note = sh.querySelector('[data-fk="note"]').value.trim();
-  return { amount: round2(amount), date: date, desc: desc, catId: catId, accId: accId, itbis: itbis, note: note, payAP: !!(payAPEl && payAPEl.checked) };
+  const acc = accById(accId);
+  const curEl = sh.querySelector('.chip.on[data-group="ecur"]');
+  const currency = curEl ? curEl.getAttribute('data-val') : (accCurrencies(acc)[0] || baseCur());
+  const cuotasEl = sh.querySelector('[data-fk="cuotas"]');
+  const cuotas = Math.max(1, Math.round(num(cuotasEl ? cuotasEl.value : 1) || 1));
+  const fx = currency === baseCur() ? 1 : (fxRate(currency) || 1);
+  let cuotaMensual = null;
+  if (cuotas > 1) cuotaMensual = installmentPayment(amount, acc ? acc.instRate : 0, cuotas);
+  return {
+    amount: round2(amount), date: date, desc: desc, catId: catId, accId: accId, itbis: itbis, note: note,
+    payAP: !!(payAPEl && payAPEl.checked), currency: currency, fx: fx, amountBase: round2(amount * fx),
+    cuotas: cuotas, cuotaMensual: cuotaMensual
+  };
 }
 
 function saveExpenseFromSheet(id, another) {
   const data = readExpenseForm();
   if (!data) return;
+  const payAP = data.payAP;
+  delete data.payAP;
   if (id) {
     const e = S.expenses.find(x => x.id === id);
     if (!e) return;
-    const method = data.payAP ? 'applepay' : (e.method === 'importado' ? 'importado' : 'manual');
+    const method = payAP ? 'applepay' : (e.method === 'importado' ? 'importado' : 'manual');
     Object.assign(e, data, { method: method });
   } else {
-    S.expenses.push(Object.assign({ id: uid(), createdAt: Date.now() }, data, { method: data.payAP ? 'applepay' : 'manual' }));
+    S.expenses.push(Object.assign({ id: uid(), createdAt: Date.now() }, data, { method: payAP ? 'applepay' : 'manual' }));
   }
-  if (data.payAP && data.accId) S.settings.apLastCardId = data.accId;
+  if (payAP && data.accId) S.settings.apLastCardId = data.accId;
   saveState();
   UI.month = monthKey(data.date);
   if (another) {
-    openExpenseSheet(null, { date: data.date, catId: data.catId, accId: data.accId, method: 'manual' });
+    openExpenseSheet(null, { date: data.date, catId: data.catId, accId: data.accId, method: 'manual', currency: data.currency });
     toast('Guardado. Registra el siguiente.');
   } else {
     closeSheet();
@@ -122,7 +218,7 @@ function saveExpenseFromSheet(id, another) {
 function deleteExpense(id) {
   const e = S.expenses.find(x => x.id === id);
   if (!e) return;
-  if (!confirm('¿Eliminar «' + (e.desc || catName(e.catId)) + '» por ' + money(e.amount) + '?')) return;
+  if (!confirm('¿Eliminar «' + (e.desc || catName(e.catId)) + '» por ' + money(e.amount, 2, e.currency) + '?')) return;
   S.expenses = S.expenses.filter(x => x.id !== id);
   saveState();
   closeSheet();
@@ -148,11 +244,13 @@ function autoRegisterApplePay(info) {
   if (dup) { showApplePayBanner(dup, 'Este pago ya se había registrado hace un momento: no se duplicó.'); return dup; }
   const catId = guessCategory(merchant);
   const cat = catById(catId);
+  const currency = accCurrencies(acc)[0] || baseCur();
   const exp = {
-    id: uid(), date: todayISO(), desc: merchant, amount: round2(info.amount),
+    id: uid(), date: todayISO(), desc: merchant, amount: amt,
     catId: catId, accId: acc ? acc.id : null, method: 'applepay',
     itbis: !!(cat && cat.itbis), note: 'Registrado automáticamente desde el Atajo (Apple Pay)',
-    createdAt: Date.now()
+    currency: currency, fx: currency === baseCur() ? 1 : (fxRate(currency) || 1), amountBase: round2(amt * (currency === baseCur() ? 1 : (fxRate(currency) || 1))),
+    cuotas: 1, createdAt: Date.now()
   };
   S.expenses.push(exp);
   if (acc) S.settings.apLastCardId = acc.id;
@@ -162,7 +260,7 @@ function autoRegisterApplePay(info) {
   render();
   // aviso con opciones de corregir o deshacer
   let warn = '';
-  if (!acc) warn = 'No tienes tarjetas registradas: agrega tu tarjeta en Ajustes → Cuentas y patrimonio.';
+  if (!acc) warn = 'No tienes tarjetas registradas: agrega tu tarjeta en Cuentas.';
   else if (m.why !== 'last4' && m.why !== 'name' && (info.card || '').trim()) warn = 'La tarjeta «' + info.card + '» no coincide con ninguna; se registró en ' + acc.name + '.';
   showApplePayBanner(exp, warn);
   return exp;
@@ -172,63 +270,74 @@ function autoRegisterApplePay(info) {
 function addCategoryInline() {
   const sh = document.querySelector('#sheetRoot .sheet');
   if (!sh) return;
-  const saveBtn = document.querySelector('#sheetRoot [data-act="saveExpense"]');
-  const editId = saveBtn ? saveBtn.getAttribute('data-id') : '';
-  const keep = {
-    amount: sh.querySelector('[data-fk="amount"]').value,
-    date: sh.querySelector('[data-fk="date"]').value,
-    desc: sh.querySelector('[data-fk="desc"]').value,
-    note: sh.querySelector('[data-fk="note"]').value,
-    itbis: sh.querySelector('[data-fk="itbis"]').checked,
-    accId: sh.querySelector('[data-fk="accId"]').value
-  };
+  const keep = expSheetRead();
+  if (!keep) return;
   const name = (prompt('Nombre de la nueva categoría:', '') || '').trim();
   if (!name) return;
   const cat = { id: uid(), name: name.slice(0, 60), emoji: '📦', budget: null, itbis: false };
   S.categories.push(cat);
   saveState();
   const amt = PFParsers.parseAmount(keep.amount);
-  if (editId) {
-    const e = S.expenses.find(x => x.id === editId);
-    if (e) {
-      Object.assign(e, {
-        amount: amt !== null && amt > 0 ? round2(amt) : e.amount,
-        date: keep.date || e.date, desc: keep.desc.trim(), note: keep.note.trim(),
-        itbis: keep.itbis, accId: keep.accId || e.accId, catId: cat.id
-      });
-      saveState();
-    }
-    openExpenseSheet(editId);
-  } else {
-    openExpenseSheet(null, {
-      amount: amt !== null && amt > 0 ? amt : '', date: keep.date || todayISO(), desc: keep.desc,
-      note: keep.note, itbis: keep.itbis, accId: keep.accId, catId: cat.id, method: 'manual'
-    });
-  }
+  const ov = {
+    amount: amt !== null && amt > 0 ? round2(amt) : keep.amount,
+    date: keep.date, desc: keep.desc, note: keep.note, itbis: keep.itbis,
+    accId: keep.accId, catId: cat.id, method: keep.payAP ? 'applepay' : 'manual',
+    currency: keep.currency, cuotas: keep.cuotas || 1
+  };
+  openExpenseSheet(keep.id || null, null, ov);
   toast('Categoría «' + cat.name + '» creada. Puedes cambiarle el emoji y el presupuesto en Categorías.');
 }
 
-/* ---------- categorías y presupuestos ---------- */
+/* ---------- categorías y presupuestos (pestaña Categorías) ---------- */
 const EMOJIS = ['🛒', '🍽️', '⛽', '🏠', '💡', '📱', '🏥', '🎓', '👕', '🎬', '🚗', '💳', '🧾', '🐶', '🔧', '✈️', '🎁', '📦', '☕', '🍼', '🏋️', '🎵', '💧', '🧹', '💊', '🎨', '📚', '🛠️', '🧸', '🎂'];
 
 function viewCategorias() {
-  const budget = S.categories.reduce((a, c) => a + (Number(c.budget) || 0), 0);
-  const used = {};
-  S.expenses.forEach(e => { used[e.catId] = (used[e.catId] || 0) + e.amount; });
-  let html = vhead('Categorías', { back: true, right: '<button class="icon-btn" data-act="openCat" aria-label="Nueva categoría">＋</button>' });
-  html += '<div class="vbody">';
-  html += '<div class="card"><div class="small">Presupuesto mensual total</div><div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' + money(budget, 0) + '</div>' +
-    '<div class="small" style="margin-top:4px">Asigna un tope mensual a cada categoría. Lo que quede vacío no cuenta en el total.</div></div>';
-  html += '<div class="rows" style="margin-top:12px">';
-  S.categories.forEach(c => {
-    const b = Number(c.budget) || 0;
-    const spent = used[c.id] || 0;
-    const sub = (b > 0 ? 'Presupuesto ' + m0(b) + ' · usado ' + m0(spent) : 'Sin presupuesto') + (c.itbis ? ' · ITBIS' : '');
-    html += '<button class="row" data-act="openCat" data-id="' + c.id + '"><span class="ricon">' + c.emoji + '</span>' +
-      '<span class="rmain"><span class="rtitle">' + esc(c.name) + '</span><span class="rsub">' + esc(sub) + '</span></span>' +
-      '<span class="ramt" style="font-size:13.5px;color:var(--muted)">' + (b > 0 ? m0(b) : '—') + '</span></button>';
+  const k = UI.month;
+  const used = {}, cnt = {};
+  expensesOfMonth(k).forEach(e => {
+    const id = e.catId || '_none';
+    used[id] = (used[id] || 0) + amtBase(e);
+    cnt[id] = (cnt[id] || 0) + 1;
   });
-  html += '</div></div>';
+  const budget = round2(S.categories.reduce((a, c) => a + (Number(c.budget) || 0), 0));
+  const spent = round2(Object.keys(used).reduce((a, id) => a + used[id], 0));
+  const ratio = budget > 0 ? spent / budget : 0;
+
+  let html = vhead('Categorías', { right: '<button class="icon-btn" data-act="openCat" aria-label="Nueva categoría">＋</button>' });
+  html += '<div class="vbody">';
+  html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' + monthNav() + '</div>';
+
+  html += '<div class="card" style="margin-top:12px">' +
+    '<div class="small">Presupuesto de ' + esc(MONTHS[Number(k.slice(5, 7)) - 1]) + '</div>' +
+    '<div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' + money(spent, 0) + ' <span class="small" style="font-weight:600">de ' + money(budget, 0) + '</span></div>' +
+    (budget > 0
+      ? '<div class="bar dark' + (ratio > 1 ? ' over' : '') + '" style="margin-top:8px"><i style="width:' + Math.min(100, ratio * 100).toFixed(1) + '%"></i></div>' +
+        '<div class="small" style="margin-top:6px">' + (ratio > 1 ? 'Excedido por ' + money(spent - budget, 0) : 'Quedan ' + money(budget - spent, 0)) + ' · ' + pct(ratio, 0) + ' usado</div>'
+      : '<div class="small" style="margin-top:6px">Toca una categoría para asignarle un tope mensual. Lo que quede vacío no cuenta en el total.</div>') +
+    '</div>';
+
+  const cats = S.categories.slice().sort((a, b) => (used[b.id] || 0) - (used[a.id] || 0) || (Number(b.budget) || 0) - (Number(a.budget) || 0));
+  html += '<div class="rows" style="margin-top:12px">';
+  cats.forEach(c => {
+    const b = Number(c.budget) || 0;
+    const sp = round2(used[c.id] || 0);
+    const n = cnt[c.id] || 0;
+    const r = b > 0 ? sp / b : 0;
+    const over = b > 0 && sp > b;
+    const sub = (n ? n + ' movimiento' + (n === 1 ? '' : 's') : 'Sin gastos este mes') + (b > 0 ? ' · presupuesto ' + m0(b) : '');
+    html += '<button class="row wrap" data-act="openCat" data-id="' + c.id + '"><span class="ricon">' + c.emoji + '</span>' +
+      '<span class="rmain"><span class="rtitle">' + esc(c.name) + '</span><span class="rsub">' + esc(sub) + '</span>' +
+      (b > 0 ? '<span class="bar dark' + (over ? ' over' : '') + '" style="margin-top:6px"><i style="width:' + Math.min(100, r * 100).toFixed(1) + '%"></i></span>' : '') +
+      '</span>' +
+      '<span class="ramt" style="text-align:right">' + (sp > 0 ? money(sp, 0) : '—') +
+      (b > 0 ? '<small style="display:block;font-weight:500;color:var(--muted);font-size:11px">' + (over ? 'excedida' : pct(r, 0)) + '</small>' : '') + '</span></button>';
+  });
+  if (used['_none']) {
+    html += '<div class="row"><span class="ricon">📦</span><span class="rmain"><span class="rtitle">Sin categoría</span><span class="rsub">' + (cnt['_none'] || 0) + ' movimiento' + ((cnt['_none'] || 0) === 1 ? '' : 's') + '</span></span><span class="ramt">' + money(used['_none'], 0) + '</span></div>';
+  }
+  html += '</div>';
+  html += '<p class="small" style="margin:14px 2px 0">Toca una categoría para cambiar su emoji, su presupuesto mensual o si sus precios incluyen ITBIS. El botón ＋ crea categorías nuevas.</p>';
+  html += '</div>';
   return html;
 }
 

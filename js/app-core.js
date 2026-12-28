@@ -47,12 +47,12 @@ function num(v) {
 function round2(x) { return PFFin.round2(x); }
 
 let _fmtCache = {};
-function money(n, dec) {
+function money(n, dec, cur) {
   const d = dec === undefined ? 2 : dec;
-  const cur = (S && S.settings && S.settings.currency) || 'DOP';
-  const key = cur + '|' + d;
+  const c = cur || (S && S.settings && S.settings.currency) || 'DOP';
+  const key = c + '|' + d;
   try {
-    if (!_fmtCache[key]) _fmtCache[key] = new Intl.NumberFormat('es-DO', { style: 'currency', currency: cur, minimumFractionDigits: d, maximumFractionDigits: d });
+    if (!_fmtCache[key]) _fmtCache[key] = new Intl.NumberFormat('es-DO', { style: 'currency', currency: c, minimumFractionDigits: d, maximumFractionDigits: d });
     return _fmtCache[key].format(Number(n) || 0);
   } catch (e) {
     return '$' + (Number(n) || 0).toFixed(d);
@@ -67,7 +67,17 @@ function mShort(n) { // miles sin símbolo de moneda, para tablas estrechas
   } catch (e) { return String(Math.round(Number(n) || 0)); }
 }
 function pct(x, dec) { return (Number(x) * 100).toFixed(dec === undefined ? 0 : dec) + '%'; }
-function curSymbol() { const c = S.settings.currency; return ({ DOP: 'RD$', USD: 'US$', EUR: '€' })[c] || '$'; }
+function curSym(cur) { const c = cur || (S.settings.currency || 'DOP'); return ({ DOP: 'RD$', USD: 'US$', EUR: '€' })[c] || '$'; }
+function curSymbol(cur) { return curSym(cur); }
+/* monto del gasto convertido a la moneda base (para totales, presupuestos y reportes) */
+function amtBase(e) {
+  if (!e) return 0;
+  if (e.amountBase !== undefined && e.amountBase !== null) return Number(e.amountBase) || 0;
+  const cur = e.currency || (S.settings.currency || 'DOP');
+  if (cur === (S.settings.currency || 'DOP')) return Number(e.amount) || 0;
+  const r = (e.fx && Number(e.fx) > 0) ? Number(e.fx) : (typeof fxRate === 'function' ? fxRate(cur) : 0);
+  return round2((Number(e.amount) || 0) * (r || 1));
+}
 
 /* ---------- estado ---------- */
 function defaultState() {
@@ -80,7 +90,7 @@ function defaultState() {
   ];
   return {
     v: 1,
-    settings: { currency: 'DOP', scale: '2026', brackets: null, itbis: 18, afp: 2.87, sfs: 3.04, salaryMode: 'tss' },
+    settings: { currency: 'DOP', fx: { USD: 60, EUR: 65 }, scale: '2026', brackets: null, itbis: 18, afp: 2.87, sfs: 3.04, salaryMode: 'tss' },
     categories: cats.map(c => ({ id: uid(), name: c[0], emoji: c[1], budget: null, itbis: /Supermercado|Comida|Entretenimiento|Hogar/.test(c[0]) })),
     accounts: [
       { id: uid(), name: 'Efectivo', type: 'efectivo', bank: '', last4: '', balance: null }
@@ -110,6 +120,12 @@ function loadState() {
       const used = st.expenses.some(e => e.accId === a.id);
       if (!used) return false;
       a.type = 'credito';
+    }
+    if (a.type === 'credito' && !a.balances) {
+      const cur = a.currency || st.settings.currency || 'DOP';
+      a.balances = {};
+      a.balances[cur] = Number(a.balance) || 0;
+      a.currencies = [cur];
     }
     return true;
   });
@@ -158,10 +174,13 @@ function toast(msg) {
 }
 function openSheet(inner) {
   const root = document.getElementById('sheetRoot');
-  root.innerHTML = '<div class="sheet-backdrop" data-act="backdrop"><div class="sheet" role="dialog" aria-modal="true">' + inner + '</div></div>';
+  const prev = root.querySelector('.sheet');
+  const keep = !!prev;                       // reabrir la misma hoja (cambio de chips): sin animación ni salto
+  const prevTop = prev ? prev.scrollTop : 0;
+  root.innerHTML = '<div class="sheet-backdrop' + (keep ? ' no-anim' : '') + '" data-act="backdrop"><div class="sheet" role="dialog" aria-modal="true">' + inner + '</div></div>';
   document.body.style.overflow = 'hidden';
   const sh = root.querySelector('.sheet');
-  if (sh) sh.scrollTop = 0;
+  if (sh) sh.scrollTop = keep ? prevTop : 0;
 }
 function closeSheet() {
   document.getElementById('sheetRoot').innerHTML = '';
@@ -185,7 +204,7 @@ function monthNav() {
 }
 
 /* ---------- navegación ---------- */
-const ROOT_VIEWS = { inicio: 1, gastos: 1, prestamos: 1, impuestos: 1 };
+const ROOT_VIEWS = { inicio: 1, gastos: 1, cuentas: 1, categorias: 1 };
 function go(view, opts) {
   opts = opts || {};
   if (UI.view !== view) {
@@ -205,9 +224,9 @@ function back() {
     window.scrollTo(0, 0);
     return;
   }
-  go(UI.view === 'prestamo' ? 'prestamos' : 'inicio');
+  go(UI.view === 'prestamo' ? 'cuentas' : 'inicio');
 }
-const TAB_OF = { inicio: 'inicio', gastos: 'gastos', prestamos: 'prestamos', prestamo: 'prestamos', impuestos: 'impuestos' };
+const TAB_OF = { inicio: 'inicio', gastos: 'gastos', cuentas: 'cuentas', prestamo: 'cuentas', categorias: 'categorias' };
 
 function render() {
   const el = document.getElementById('view');
@@ -215,9 +234,7 @@ function render() {
   switch (UI.view) {
     case 'inicio': html = viewInicio(); break;
     case 'gastos': html = viewGastos(); break;
-    case 'prestamos': html = viewPrestamos(); break;
     case 'prestamo': html = viewPrestamo(); break;
-    case 'impuestos': html = viewImpuestos(); break;
     case 'reporte': html = viewReporte(); break;
     case 'ajustes': html = viewAjustes(); break;
     case 'categorias': html = viewCategorias(); break;
@@ -243,18 +260,19 @@ function expenseRow(e) {
   if (acc) parts.push(acc.name);
   if (e.method === 'applepay') parts.push('Apple Pay');
   if (e.method === 'importado') parts.push('Importado');
+  if (Number(e.cuotas) > 1) parts.push('a ' + e.cuotas + ' cuotas');
   return '<button class="row" data-act="openExpense" data-id="' + e.id + '">' +
     '<span class="ricon">' + catEmoji(e.catId) + '</span>' +
     '<span class="rmain"><span class="rtitle">' + esc(e.desc || catName(e.catId)) + '</span>' +
     '<span class="rsub">' + esc(parts.join(' · ')) + '</span></span>' +
-    '<span class="ramt">' + money(e.amount) + '</span></button>';
+    '<span class="ramt">' + money(e.amount, 2, e.currency) + '</span></button>';
 }
 
 function viewInicio() {
   const k = UI.month;
   const today = todayISO();
   const ex = expensesOfMonth(k);
-  const spent = round2(ex.reduce((a, e) => a + e.amount, 0));
+  const spent = round2(ex.reduce((a, e) => a + amtBase(e), 0));
   const budget = round2(S.categories.reduce((a, c) => a + (Number(c.budget) || 0), 0));
   const dim = daysInMonth(k);
   const isCur = k === monthKey(today);
@@ -273,7 +291,7 @@ function viewInicio() {
 
   // por categoría
   const byCat = {};
-  ex.forEach(e => { const id = e.catId || '_'; byCat[id] = (byCat[id] || 0) + e.amount; });
+  ex.forEach(e => { const id = e.catId || '_'; byCat[id] = (byCat[id] || 0) + amtBase(e); });
   const cats = S.categories.map(c => ({ c: c, spent: byCat[c.id] || 0 })).filter(x => x.spent > 0 || (Number(x.c.budget) || 0) > 0);
   const otherSpent = Object.keys(byCat).filter(id => !catById(id)).reduce((a, id) => a + byCat[id], 0);
   const maxSpent = Math.max(1, ...cats.map(x => x.spent));
@@ -315,7 +333,7 @@ function viewInicio() {
   html += '<div class="grid2">' +
     '<div class="kpi"><div class="k">Promedio diario</div><div class="v">' + m0(avg) + '</div><div class="s">' + dayN + ' día' + (dayN === 1 ? '' : 's') + ' del mes</div></div>' +
     '<div class="kpi"><div class="k">Proyección del mes</div><div class="v' + (budget > 0 && proj > budget ? ' neg' : '') + '">' + m0(proj) + '</div><div class="s">al ritmo actual</div></div>' +
-    '<div class="kpi"><div class="k">Movimientos</div><div class="v">' + ex.length + '</div><div class="s">' + (ex.length ? 'mayor: ' + m0(Math.max.apply(null, ex.map(e => e.amount))) : 'sin gastos') + '</div></div>' +
+    '<div class="kpi"><div class="k">Movimientos</div><div class="v">' + ex.length + '</div><div class="s">' + (ex.length ? 'mayor: ' + m0(Math.max.apply(null, ex.map(e => amtBase(e)))) : 'sin gastos') + '</div></div>' +
     '<div class="kpi"><div class="k">' + (budget > 0 ? 'Restante por día' : 'Presupuesto') + '</div><div class="v' + (budget > 0 && rest < 0 ? ' neg' : '') + '">' + (budget > 0 ? m0(Math.max(0, rest) / Math.max(1, dim - dayN + 1)) : m0(budget)) + '</div><div class="s">' + (budget > 0 ? (rest >= 0 ? 'queda el mes' : 'sin margen') : 'sin asignar') + '</div></div>' +
     '</div>';
 
@@ -328,7 +346,7 @@ function viewInicio() {
 
   // reporte semanal
   const wS = weekStartOf(today), wE = isoAddDays(wS, 6);
-  const wTotal = round2(S.expenses.filter(e => e.date >= wS && e.date <= wE).reduce((a, e) => a + e.amount, 0));
+  const wTotal = round2(S.expenses.filter(e => e.date >= wS && e.date <= wE).reduce((a, e) => a + amtBase(e), 0));
   html += '<button class="card tight" style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;text-align:left" data-act="go" data-view="reporte">' +
     '<span><span class="rtitle">📊 Reporte de la semana</span><br><span class="rsub">' + fmtDay(wS) + ' – ' + fmtDay(wE) + ' · por categoría, listo para correo</span></span>' +
     '<span class="ramt">' + money(wTotal, 0) + '</span></button>';
@@ -416,11 +434,11 @@ function filteredExpenses() { return applyFilters(S.expenses); }
 
 function filterSummaryHtml(list) {
   if (!list.length) return '';
-  const total = round2(list.reduce((a, e) => a + e.amount, 0));
+  const total = round2(list.reduce((a, e) => a + amtBase(e), 0));
   const byCat = {}, byAcc = {};
   list.forEach(e => {
-    byCat[e.catId || '_none'] = (byCat[e.catId || '_none'] || 0) + e.amount;
-    byAcc[e.accId || '_none'] = (byAcc[e.accId || '_none'] || 0) + e.amount;
+    byCat[e.catId || '_none'] = (byCat[e.catId || '_none'] || 0) + amtBase(e);
+    byAcc[e.accId || '_none'] = (byAcc[e.accId || '_none'] || 0) + amtBase(e);
   });
   const cats = Object.keys(byCat).map(id => ({ id: id, t: byCat[id] })).sort((a, b) => b.t - a.t);
   const accs = Object.keys(byAcc).map(id => ({ id: id, t: byAcc[id] })).sort((a, b) => b.t - a.t);
@@ -473,7 +491,7 @@ function gastosListHtml() {
   list.forEach(e => {
     const k = groupKeyOf(e, g);
     if (!groups[k]) { groups[k] = { key: k, total: 0, items: [] }; order.push(k); }
-    groups[k].total += e.amount;
+    groups[k].total += amtBase(e);
     groups[k].items.push(e);
   });
   if (g !== 'date' && g !== 'created') order.sort((a, b) => groups[b].total - groups[a].total);
@@ -635,8 +653,8 @@ function applyFiltersFromSheet() {
 function exportFilteredCsv() {
   const list = filteredExpenses();
   if (!list.length) { toast('No hay gastos con esos filtros'); return; }
-  const rows = [['Fecha del gasto', 'Registrado', 'Descripcion', 'Categoria', 'Cuenta o tarjeta', 'Monto', 'Incluye ITBIS', 'Forma de pago', 'Nota']];
-  list.forEach(e => rows.push([e.date, tsToISO(e.createdAt), e.desc || '', catName(e.catId), (accById(e.accId) || {}).name || '', e.amount.toFixed(2), e.itbis ? 'Si' : 'No', e.method || 'manual', e.note || '']));
+  const rows = [['Fecha del gasto', 'Registrado', 'Descripcion', 'Categoria', 'Cuenta o tarjeta', 'Monto', 'Moneda', 'Monto en moneda base', 'Incluye ITBIS', 'Forma de pago', 'Cuotas', 'Nota']];
+  list.forEach(e => rows.push([e.date, tsToISO(e.createdAt), e.desc || '', catName(e.catId), (accById(e.accId) || {}).name || '', e.amount.toFixed(2), e.currency || baseCur(), amtBase(e).toFixed(2), e.itbis ? 'Si' : 'No', e.method || 'manual', Number(e.cuotas) > 1 ? e.cuotas : '', e.note || '']));
   downloadFile('gastos-filtrados-' + todayISO() + '.csv', '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv;charset=utf-8');
   toast(list.length + ' gasto' + (list.length === 1 ? '' : 's') + ' en el CSV');
 }

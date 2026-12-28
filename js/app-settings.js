@@ -15,10 +15,14 @@ function viewAjustes() {
     '<button class="row" data-act="go" data-view="respaldo"><span class="ricon">💾</span><span class="rmain"><span class="rtitle">Respaldo y datos</span><span class="rsub">' + total + ' gasto' + (total === 1 ? '' : 's') + ' · ' + S.loans.length + ' préstamo' + (S.loans.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
     '</div>';
 
-  html += '<div class="card" style="margin-top:12px"><div class="flabel">Moneda</div>' +
+  html += '<div class="card" style="margin-top:12px"><div class="flabel">Moneda base</div>' +
     '<select class="input" data-fk="currency">' +
     [['DOP', 'Peso dominicano (RD$)'], ['USD', 'Dólar (US$)'], ['EUR', 'Euro (€)']].map(x => '<option value="' + x[0] + '"' + (S.settings.currency === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') +
-    '</select><div class="hint">Cambia solo cómo se muestran los montos; no convierte los valores.</div></div>';
+    '</select><div class="hint">Moneda de presupuestos y totales. Los gastos en otra moneda se convierten con las tasas de abajo.</div>' +
+    '<div class="split"></div><div class="flabel">Tasas de cambio (cuántos ' + esc(curSymbol()) + ' vale 1 unidad)</div>' +
+    '<div class="row2"><div><div class="flabel">1 US$ =</div><input class="input" data-fk="fxUSD" type="text" inputmode="decimal" value="' + esc(String((S.settings.fx || {}).USD || '')) + '"></div>' +
+    '<div><div class="flabel">1 € =</div><input class="input" data-fk="fxEUR" type="text" inputmode="decimal" value="' + esc(String((S.settings.fx || {}).EUR || '')) + '"></div></div>' +
+    '<div class="hint">Se usan para los balances de tarjetas en dólares o euros y para convertir al patrimonio los gastos hechos en otra moneda.</div></div>';
 
   html += '<div class="card" style="margin-top:12px"><b>Instalar en el iPhone</b>' +
     '<ol class="steps"><li>Abra esta dirección en <b>Safari</b>.</li><li>Toca <b>Compartir</b> (el cuadro con la flecha hacia arriba) y luego <b>Agregar a pantalla de inicio</b>.</li><li>Ábrela desde el ícono: se ve como una app y funciona sin internet.</li></ol>' +
@@ -200,16 +204,6 @@ function copyText(txt) {
   } else fallback();
 }
 
-/* ---------- escalas ISR ---------- */
-function setScale(v) {
-  if (v === 'custom' && !(Array.isArray(S.settings.brackets) && S.settings.brackets.length)) {
-    S.settings.brackets = activeBrackets().map(b => Object.assign({}, b));
-  }
-  S.settings.scale = v;
-  saveState();
-  render();
-}
-
 /* ---------- eventos ---------- */
 document.addEventListener('click', function (ev) {
   const el = ev.target.closest ? ev.target.closest('[data-act]') : null;
@@ -240,6 +234,7 @@ document.addEventListener('click', function (ev) {
     case 'apEdit': { const id = el.getAttribute('data-id'); apDismiss(); openExpenseSheet(id); break; }
     case 'apUndo': { const id = el.getAttribute('data-id'); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
     case 'openLoanGo': closeSheet(); openLoan(el.getAttribute('data-id')); break;
+    case 'acurtog': toggleAccCur(el.getAttribute('data-val')); break;
     case 'chip': {
       const group = el.getAttribute('data-group');
       const val = el.getAttribute('data-val');
@@ -248,6 +243,12 @@ document.addEventListener('click', function (ev) {
       if (group === 'acc') {
         const sel = document.querySelector('#sheetRoot [data-fk="accId"]');
         if (sel) sel.value = val;
+        if (sel && typeof changeExpenseAccount === 'function') changeExpenseAccount(val);
+      }
+      if (group === 'ecur') {
+        const curEl = document.querySelector('#sheetRoot .amount-wrap .cur');
+        if (curEl) curEl.textContent = curSym(val);
+        if (document.getElementById('cuotaHint')) updCuotaHint();
       }
       if (group === 'cat') {
         const cb = document.querySelector('#sheetRoot [data-fk="itbis"]');
@@ -279,8 +280,8 @@ document.addEventListener('click', function (ev) {
     case 'clearLoanRow': clearLoanRow(); break;
     case 'paidPlus': changePaid(1); break;
     case 'paidMinus': changePaid(-1); break;
-    case 'taxTss': UI.tax.tss = el.getAttribute('data-val') === 'tss'; S.settings.salaryMode = UI.tax.tss ? 'tss' : 'base'; saveState(); render(); break;
-    case 'taxItbisMode': UI.tax.itbisMode = el.getAttribute('data-val'); render(); break;
+    case 'taxTss': break;
+    case 'taxItbisMode': break;
     case 'impPasteGo': {
       const ta = document.querySelector('#view [data-fk="impPaste"]');
       const acc = document.querySelector('#view [data-fk="impAcc"]');
@@ -318,30 +319,13 @@ document.addEventListener('input', function (ev) {
     if (g) g.innerHTML = gastosListHtml();
     return;
   }
-  if (fk === 'bruto') { UI.tax.bruto = t.value; updateTaxOutputs(); return; }
-  if (fk === 'itbisAmt') { UI.tax.itbisAmt = t.value; updateTaxOutputs(); return; }
-  if (fk === 'itbisRate') { const v = num(t.value); if (!isNaN(v) && v >= 0 && v < 100) { S.settings.itbis = v; saveState(); updateTaxOutputs(); } return; }
-  if (fk === 'afp') { const v = num(t.value); if (!isNaN(v)) { S.settings.afp = v; saveState(); updateTaxOutputs(); } return; }
-  if (fk === 'sfs') { const v = num(t.value); if (!isNaN(v)) { S.settings.sfs = v; saveState(); updateTaxOutputs(); } return; }
-  if (fk === 'brk') {
-    const btns = activeBrackets();
-    if (!Array.isArray(S.settings.brackets)) S.settings.brackets = btns.map(b => Object.assign({}, b));
-    const i = Number(t.getAttribute('data-i')), p = t.getAttribute('data-p');
-    if (S.settings.brackets[i]) {
-      if (p === 'to') S.settings.brackets[i].to = t.value.trim() === '' ? null : PFParsers.parseAmount(t.value);
-      else if (p === 'rate') S.settings.brackets[i].rate = num(t.value) || 0;
-      else S.settings.brackets[i].fixed = PFParsers.parseAmount(t.value) || 0;
-      saveState();
-      updateTaxOutputs();
-    }
-    return;
-  }
   if (fk === 'impRowCat') {
     const imp = UI.imp;
     const i = Number(t.getAttribute('data-i'));
     if (imp && imp.txns[i]) imp.txns[i].catId = t.value;
     return;
   }
+  if (document.getElementById('cuotaHint') && (fk === 'amount' || fk === 'cuotas')) updCuotaHint();
   if (document.getElementById('loanPreview')) updateLoanPreview();
   if (document.getElementById('rowPreview')) updateRowPreview();
 });
@@ -360,10 +344,18 @@ document.addEventListener('change', function (ev) {
   if (fk === 'accId') {
     const box = document.querySelector('#sheetRoot .chips[data-group="acc"]');
     if (box) Array.prototype.forEach.call(box.children, function (b) { b.classList.toggle('on', b.getAttribute('data-val') === t.value); });
+    changeExpenseAccount(t.value);
     return;
   }
-  if (fk === 'scale') { setScale(t.value); return; }
   if (fk === 'currency') { S.settings.currency = t.value; _fmtCache = {}; saveState(); render(); return; }
+  if (fk === 'fxUSD' || fk === 'fxEUR') {
+    const cur = fk === 'fxUSD' ? 'USD' : 'EUR';
+    const v = num(t.value);
+    S.settings.fx = S.settings.fx || {};
+    S.settings.fx[cur] = isNaN(v) ? 0 : v;
+    saveState();
+    return;
+  }
   if (fk === 'impAcc') { ensureImp().accountId = t.value; return; }
   if (fk === 'impFile') {
     const f = t.files && t.files[0];
@@ -409,7 +401,7 @@ function handleDeepLink() {
       card = card || hp.get('t') || hp.get('tarjeta') || hp.get('card');
     }
   } catch (e) { }
-  if (v && ['reporte', 'inicio', 'gastos', 'prestamos', 'impuestos', 'importar', 'applepay', 'ajustes', 'categorias', 'cuentas', 'respaldo'].indexOf(v) >= 0) {
+  if (v && ['reporte', 'inicio', 'gastos', 'cuentas', 'categorias', 'importar', 'applepay', 'ajustes', 'respaldo'].indexOf(v) >= 0) {
     setTimeout(function () { go(v); }, 150);
   }
   if (ap) {
@@ -445,5 +437,6 @@ window.__pf = {
   openCatSheet: openCatSheet, openAccSheet: openAccSheet,
   PFFin: PFFin, PFParsers: PFParsers,
   reportData: reportData, weeklyReportText: weeklyReportText, weeklyMailto: weeklyMailto, weekStartOf: weekStartOf,
-  isrResult: isrResult, itbisCalc: itbisCalc, money: money
+  money: money,
+  updCuotaHint: updCuotaHint, changeExpenseAccount: changeExpenseAccount, accBalance: accBalance, baseCur: baseCur, fxRate: fxRate
 };

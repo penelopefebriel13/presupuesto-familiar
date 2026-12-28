@@ -18,32 +18,32 @@ function reportData(wsOpt) {
   const prevWs = isoAddDays(ws, -7);
   const list = S.expenses.filter(e => e.date >= ws && e.date <= we);
   const prev = S.expenses.filter(e => e.date >= prevWs && e.date < ws);
-  const total = round2(list.reduce((a, e) => a + e.amount, 0));
-  const prevTotal = round2(prev.reduce((a, e) => a + e.amount, 0));
+  const total = round2(list.reduce((a, e) => a + amtBase(e), 0));
+  const prevTotal = round2(prev.reduce((a, e) => a + amtBase(e), 0));
 
   const byCat = {};
   list.forEach(e => {
     const id = e.catId || '_';
     if (!byCat[id]) byCat[id] = { id: id, name: catName(id), emoji: catEmoji(id), total: 0, n: 0 };
-    byCat[id].total += e.amount; byCat[id].n++;
+    byCat[id].total += amtBase(e); byCat[id].n++;
   });
   const cats = Object.keys(byCat).map(k => byCat[k]).sort((a, b) => b.total - a.total);
   cats.forEach(c => { c.total = round2(c.total); c.pct = total > 0 ? c.total / total : 0; });
 
   const byDay = {};
-  list.forEach(e => { byDay[e.date] = (byDay[e.date] || 0) + e.amount; });
+  list.forEach(e => { byDay[e.date] = (byDay[e.date] || 0) + amtBase(e); });
   let maxDay = null;
   Object.keys(byDay).forEach(d => { if (!maxDay || byDay[d] > byDay[maxDay]) maxDay = d; });
-  const big = list.slice().sort((a, b) => b.amount - a.amount)[0] || null;
+  const big = list.slice().sort((a, b) => amtBase(b) - amtBase(a))[0] || null;
 
   const bk = monthKey(we);
-  const spentMonth = round2(expensesOfMonth(bk).reduce((a, e) => a + e.amount, 0));
+  const spentMonth = round2(expensesOfMonth(bk).reduce((a, e) => a + amtBase(e), 0));
   const budgetMonth = round2(S.categories.reduce((a, c) => a + (Number(c.budget) || 0), 0));
 
   const weeks = [];
   for (let i = 3; i >= 0; i--) {
     const s = isoAddDays(ws, -7 * i), e2 = isoAddDays(s, 6);
-    weeks.push({ ws: s, we: e2, total: round2(S.expenses.filter(x => x.date >= s && x.date <= e2).reduce((a, x) => a + x.amount, 0)) });
+    weeks.push({ ws: s, we: e2, total: round2(S.expenses.filter(x => x.date >= s && x.date <= e2).reduce((a, x) => a + amtBase(x), 0)) });
   }
 
   return {
@@ -83,7 +83,7 @@ function weeklyReportText(wsOpt) {
   }
   L.push('');
   if (r.maxDay) L.push('Día con más gasto: ' + fmtDateLong(r.maxDay) + ' — ' + money(r.maxDayTotal));
-  if (r.big) L.push('Gasto individual más alto: ' + (r.big.desc || catName(r.big.catId)) + ' — ' + money(r.big.amount) + ' (' + fmtDay(r.big.date) + ')');
+  if (r.big) L.push('Gasto individual más alto: ' + (r.big.desc || catName(r.big.catId)) + ' — ' + money(r.big.amount, 2, r.big.currency) + ' (' + fmtDay(r.big.date) + ')');
   if (r.budgetMonth > 0) {
     L.push('');
     L.push('Presupuesto de ' + MONTHS[Number(r.bk.slice(5, 7)) - 1] + ': ' + money(r.spentMonth, 0) + ' de ' + money(r.budgetMonth, 0) + ' usados (' + pct(r.budgetRatio, 0) + '). ' +
@@ -102,8 +102,8 @@ function weeklyMailto() {
 
 function exportWeekCsv() {
   const r = reportData();
-  const rows = [['Fecha', 'Descripcion', 'Categoria', 'Cuenta', 'Monto']];
-  r.list.forEach(e => rows.push([e.date, e.desc || '', catName(e.catId), (accById(e.accId) || {}).name || '', e.amount.toFixed(2)]));
+  const rows = [['Fecha', 'Descripcion', 'Categoria', 'Cuenta', 'Monto', 'Moneda', 'Monto en moneda base']];
+  r.list.forEach(e => rows.push([e.date, e.desc || '', catName(e.catId), (accById(e.accId) || {}).name || '', e.amount.toFixed(2), e.currency || baseCur(), amtBase(e).toFixed(2)]));
   downloadFile('gastos-semana-' + r.ws + '.csv', '\ufeff' + rows.map(x => x.map(csvCell).join(',')).join('\n'), 'text/csv;charset=utf-8');
   toast('CSV de la semana descargado');
 }
@@ -194,7 +194,7 @@ function viewReporte() {
     const flush = () => { if (last !== null) html += '<div class="dayhead"><span>' + esc(fmtDay(last)) + '</span><span>' + money(dayT) + '</span></div>' + buf.join(''); };
     r.list.forEach(e => {
       if (e.date !== last) { flush(); last = e.date; dayT = 0; buf = []; }
-      buf.push(expenseRow(e)); dayT += e.amount;
+      buf.push(expenseRow(e)); dayT += amtBase(e);
     });
     flush();
     html += '</div>';

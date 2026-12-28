@@ -1,7 +1,7 @@
 {
   "name": "Presupuesto Familiar",
   "short_name": "Presupuesto",
-  "description": "Presupuesto y gastos de la familia: registro manual y con Apple Pay, importación de estados de cuenta, reporte semanal por categoría, préstamos con tabla de amortización e impuestos de RD.",
+  "description": "Presupuesto y gastos de la familia: registro manual y con Apple Pay, importación de estados de cuenta, reporte semanal por categoría, cuentas y tarjetas multimoneda y préstamos con tabla de amortización.",
   "lang": "es-DO",
   "dir": "ltr",
   "start_url": "./",

@@ -90,7 +90,7 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
 .hero .label { font-size: 12.5px; opacity: .85; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
 .hero .small { color: #fff; opacity: .92; }
 .hero .big { font-size: 38px; font-weight: 800; letter-spacing: -.03em; margin: 4px 0 10px; line-height: 1.1; }
-.bar { height: 9px; border-radius: 99px; background: rgba(255, 255, 255, .25); overflow: hidden; }
+.bar { display: block; height: 9px; border-radius: 99px; background: rgba(255, 255, 255, .25); overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 99px; background: #fff; transition: width .3s ease; }
 .bar.over > i { background: #ffd166; }
 .bar.dark { background: var(--line); }
@@ -177,6 +177,9 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -.01em; }
 .sheet-head h2 { font-size: 17px; }
 .sheet-head .x { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--bg); font-size: 15px; display: grid; place-items: center; }
 .grabber { width: 38px; height: 5px; border-radius: 99px; background: var(--line); margin: 4px auto 2px; }
+.sheet-backdrop.no-anim, .sheet-backdrop.no-anim .sheet { animation: none; }
+.row.wrap .rsub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; padding-top: 1px; }
+.row.wrap .rtitle { white-space: normal; }
 @keyframes up { from { transform: translateY(28px); opacity: .6; } to { transform: none; opacity: 1; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 

@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="Presupuesto">
   <meta name="theme-color" content="#0e9f6e" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="Presupuesto y gastos de la familia: registro manual, Apple Pay, importación de estados de cuenta, préstamos con tabla de amortización e impuestos.">
+  <meta name="description" content="Presupuesto y gastos de la familia: registro manual, Apple Pay, importación de estados de cuenta, cuentas y tarjetas multimoneda, préstamos con tabla de amortización.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="icon" type="image/png" href="icons/icon-180.png">
@@ -32,13 +32,13 @@
         <button class="tab plus" data-act="newExpense" aria-label="Nuevo gasto">
           <span class="fab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
         </button>
-        <button class="tab" data-act="tab" data-view="prestamos" aria-label="Préstamos">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18"/><path d="M7 15h4"/></svg>
-          <span>Préstamos</span>
+        <button class="tab" data-act="tab" data-view="cuentas" aria-label="Cuentas">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 4l9 5.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-5M15 20v-5"/><path d="M3 20h18"/></svg>
+          <span>Cuentas</span>
         </button>
-        <button class="tab" data-act="tab" data-view="impuestos" aria-label="Impuestos">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5 5 19"/><circle cx="7.5" cy="7.5" r="2.6"/><circle cx="16.5" cy="16.5" r="2.6"/></svg>
-          <span>Impuestos</span>
+        <button class="tab" data-act="tab" data-view="categorias" aria-label="Categorías">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
+          <span>Categorías</span>
         </button>
       </div>
     </nav>
@@ -53,7 +53,6 @@
   <script src="js/app-expense.js"></script>
   <script src="js/app-accounts.js"></script>
   <script src="js/app-loans.js"></script>
-  <script src="js/app-tax.js"></script>
   <script src="js/app-import.js"></script>
   <script src="js/app-report.js"></script>
   <script src="js/app-settings.js"></script>
