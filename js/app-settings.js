@@ -130,7 +130,9 @@ function downloadFile(name, content, type) {
 }
 
 function exportJson() {
-  downloadFile('respaldo-presupuesto-' + todayISO() + '.json', JSON.stringify(S, null, 2), 'application/json');
+  const copy = JSON.parse(JSON.stringify(S));
+  if (copy.settings && copy.settings.sync) copy.settings.sync = { token: '', pass: '' }; // el respaldo no lleva credenciales
+  downloadFile('respaldo-presupuesto-' + todayISO() + '.json', JSON.stringify(copy, null, 2), 'application/json');
   toast('Respaldo descargado');
 }
 
@@ -186,6 +188,9 @@ function viewRespaldo() {
   html += '<div class="card" style="margin-top:12px;border-color:var(--danger-soft)"><b style="color:var(--danger)">Borrar todo</b>' +
     '<div class="small" style="margin-top:4px">Elimina los datos de este dispositivo. Exporta un respaldo antes.</div>' +
     '<div class="btn-row"><button class="btn danger sm" data-act="wipeAll">Borrar todos los datos</button></div></div>';
+  html += '<div class="card" style="margin-top:12px"><b>Sincronizar teléfono y PC</b>' +
+    '<div class="small" style="margin-top:4px">Los datos viven solo en este dispositivo. Para verlos también en la PC, guarda una copia cifrada en tu repositorio privado de GitHub y entra con tu token y tu frase de sincronización.</div>' +
+    '<div class="btn-row"><button class="btn primary sm" data-act="go" data-view="sincronizar">Sincronizar entre dispositivos</button></div></div>';
   html += '<div class="card" style="margin-top:12px"><b>Dónde están los datos</b>' +
     '<div class="small" style="margin-top:4px">En este dispositivo, dentro del navegador (almacenamiento local). No se envían a internet ni a ningún servidor. Borrar los datos de Safari o eliminar la app del teléfono los borra: por eso conviene exportar un respaldo cada cierto tiempo.</div>' +
     '<div class="small" style="margin-top:8px">' + S.expenses.length + ' gastos · ' + S.categories.length + ' categorías · ' + S.accounts.length + ' cuentas · ' + S.loans.length + ' préstamos</div></div>';
@@ -495,6 +500,8 @@ function init() {
   handleDeepLink();
   // aviso de presupuesto (80% / 100%) una sola vez por categoría y mes al abrir la app
   setTimeout(function () { try { if (typeof budgetNotifyOnOpen === 'function') budgetNotifyOnOpen(); } catch (e) { } }, 700);
+  // sincronización: si hay datos más recientes en la nube, ofrecerlos
+  setTimeout(function () { try { if (typeof syncOnOpen === 'function') syncOnOpen(); } catch (e) { } }, 1200);
   // con el teclado abierto, subir el campo enfocado para que no lo tape (hojas en iPhone)
   window.addEventListener('focusin', function (ev) {
     const t = ev.target;
