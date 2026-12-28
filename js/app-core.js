@@ -127,6 +127,11 @@ function loadState() {
       a.balances[cur] = Number(a.balance) || 0;
       a.currencies = [cur];
     }
+    if (a.type === 'credito' && !a.limits && a.limit) {
+      const cur = (a.currencies && a.currencies[0]) || a.currency || st.settings.currency || 'DOP';
+      a.limits = {};
+      a.limits[cur] = Number(a.limit) || 0;
+    }
     if (a.type !== 'credito' && !a.acctNo && a.last4) a.acctNo = a.last4;
     return true;
   });

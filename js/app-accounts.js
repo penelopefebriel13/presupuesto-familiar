@@ -137,7 +137,13 @@ function accSub(a) {
   if (a.type === 'credito') {
     if (a.bank) p.push(a.bank);
     if (a.last4) p.push('•••• ' + a.last4);
-    if (a.limit) p.push('límite ' + m0(a.limit));
+    if (a.limit || a.limits) {
+      let lim;
+      if (a.limits && Object.keys(a.limits).length) {
+        lim = Object.keys(a.limits).filter(c => a.limits[c] > 0).map(c => money(a.limits[c], 0, c)).join(' · ');
+      } else lim = money(a.limit, 0);
+      if (lim) p.push('límite ' + lim);
+    }
     if (a.cutDay) p.push('corte\u00a0' + a.cutDay);
     if (a.dueDay) p.push('vence\u00a0pago\u00a0' + a.dueDay);
     if (a.installments) p.push('a\u00a0plazos');
@@ -259,11 +265,16 @@ function openAccSheet(id, prefill) {
       ALL_CURS.map(c => '<button type="button" class="chip' + (curList.indexOf(c) >= 0 ? ' on' : '') + '" data-act="acurtog" data-group="acur" data-val="' + c + '">' + esc(CUR_LABEL[c]) + '</button>').join('') +
       '</div><div class="hint">Marca todas las monedas de la tarjeta (por ejemplo RD$ y US$). Al registrar un gasto con ella la app pregunta la moneda; cada moneda lleva su propio balance.</div></div>';
     html += '<div class="row2" style="margin-top:14px">' + text2('Banco emisor', 'bank', 'Popular, BHD…', d.bank) + text2('Últimos 4 dígitos', 'last4', '1234', d.last4) + '</div>';
+    const limMap = Object.assign({}, (a && a.limits) || {}, d.limits || {});
+    if (!Object.keys(limMap).length && a && a.limit) limMap[curList[0] || baseCur()] = a.limit;
     curList.forEach(c => {
-      html += '<div class="field"><label>Balance a pagar (' + esc(curSym(c)) + ' ' + c + ')</label><input class="input" data-fk="bal_' + c + '" type="text" inputmode="decimal" placeholder="0" value="' + esc(numVal(balMap[c])) + '"></div>';
+      html += '<div class="row2" style="margin-top:2px">' +
+        '<div><div class="flabel">Balance a pagar (' + esc(curSym(c)) + ' ' + esc(c) + ')</div><input class="input" data-fk="bal_' + c + '" type="text" inputmode="decimal" placeholder="0" value="' + esc(numVal(balMap[c])) + '"></div>' +
+        '<div><div class="flabel">Límite de crédito (' + esc(curSym(c)) + ' ' + esc(c) + ')</div><input class="input" data-fk="lim_' + c + '" type="text" inputmode="decimal" placeholder="Opcional" value="' + esc(numVal(limMap[c])) + '"></div>' +
+        '</div>';
     });
-    html += '<div class="row2">' + money2('Límite de crédito (' + esc(baseCur()) + ')', 'limit', 'Opcional', d.limit) + text2('Fecha de corte (día)', 'cutDay', '1–31', d.cutDay) + '</div>';
-    html += '<div class="row2">' + text2('Vencimiento del pago (día)', 'dueDay', '1–31', d.dueDay) + '<div><div class="flabel">Balance a la fecha</div><div class="input" style="display:flex;align-items:center;color:var(--muted);font-size:13.5px">' + esc(fmtDay(todayISO(), true)) + '</div></div></div>';
+    html += '<div class="row2">' + text2('Fecha de corte (día)', 'cutDay', '1–31', d.cutDay) + text2('Vencimiento del pago (día)', 'dueDay', '1–31', d.dueDay) + '</div>';
+    html += '<div class="hint">Balance a la fecha: ' + esc(fmtDay(todayISO(), true)) + '. Cada moneda de la tarjeta lleva su propio balance a pagar y su propio límite de crédito.</div>';
     html += '<label class="check"><input type="checkbox" data-fk="installments"' + (d.installments ? ' checked' : '') + '><span>Se puede usar a plazos (cuotas)</span></label>';
     html += '<div class="field" style="margin-top:8px">' + money2('Interés a plazos (% anual, si aplica)', 'instRate', '0 = sin interés', d.instRate) + '</div>';
   } else if (type === 'corriente' || type === 'ahorro' || type === 'debito') {
@@ -312,7 +323,8 @@ function accSheetRead() {
   if (curChips.length) {
     out.currencies = Array.prototype.filter.call(curChips, b => b.classList.contains('on')).map(b => b.getAttribute('data-val'));
     out.balances = {};
-    out.currencies.forEach(c => { out.balances[c] = val('bal_' + c); });
+    out.limits = {};
+    out.currencies.forEach(c => { out.balances[c] = val('bal_' + c); out.limits[c] = val('lim_' + c); });
   }
   return out;
 }
@@ -354,11 +366,19 @@ function saveAccFromSheet(id) {
   if (type === 'credito') {
     const currencies = (f.currencies && f.currencies.length ? f.currencies : [baseCur()]);
     const balances = {};
-    currencies.forEach(c => { const v = parseOrNull(f.balances ? f.balances[c] : null); balances[c] = v === null ? 0 : v; });
+    const limits = {};
+    let limBase = 0, hasLimit = false;
+    currencies.forEach(c => {
+      const v = parseOrNull(f.balances ? f.balances[c] : null);
+      balances[c] = v === null ? 0 : v;
+      const lv = parseOrNull(f.limits ? f.limits[c] : null);
+      if (lv !== null && lv > 0) { limits[c] = lv; hasLimit = true; limBase += lv * (c === baseCur() ? 1 : (fxRate(c) || 1)); }
+    });
     const data = {
       type: type, name: f.name.slice(0, 60), bank: f.bank, last4: f.last4,
       currencies: currencies, balances: balances, currency: currencies[0],
-      limit: parseOrNull(f.limit), cutDay: intOrNull(f.cutDay), dueDay: intOrNull(f.dueDay),
+      limits: hasLimit ? limits : null, limit: hasLimit ? round2(limBase) : null,
+      cutDay: intOrNull(f.cutDay), dueDay: intOrNull(f.dueDay),
       installments: !!f.installments, instRate: parseOrNull(f.instRate)
     };
     data.balance = round2(currencies.reduce((s, c) => s + balances[c] * (c === baseCur() ? 1 : (fxRate(c) || 1)), 0));
