@@ -835,9 +835,11 @@ function dueLabel(days) {
 function dueItems(daysAhead) {
   const today = todayISO();
   const ahead = daysAhead === undefined ? 60 : daysAhead;
+  const hayFijo = id => (S.recurring || []).some(r => r.kind === 'transfer' && r.toId === id && r.remind !== false && !recEnded(r));
   const out = [];
   S.accounts.forEach(a => {
     if (a.type === 'credito' && a.dueDay) {
+      if (hayFijo(a.id)) return;                    // ya se avisa por su pago fijo
       const bal = accBalances(a);
       const txt = Object.keys(bal).map(c => money(bal[c], 0, c)).join(' · ');
       out.push({ kind: 'credito', icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · saldo ' + txt, date: nextDueDate(a.dueDay, today), amount: accBalance(a) });
@@ -851,6 +853,7 @@ function dueItems(daysAhead) {
   });
   S.loans.forEach(l => {
     const acc = accForLoan(l.id);
+    if (acc && hayFijo(acc.id)) return;             // ya se avisa por su pago fijo
     const day = (acc && acc.dueDay) || Number(String(l.startDate || '').slice(8, 10)) || null;
     if (!day) return;
     const s = PFFin.loanSummary(l, today);
