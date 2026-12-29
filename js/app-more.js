@@ -877,13 +877,17 @@ function dueItems(daysAhead) {
       const conSaldo = Object.keys(bal).filter(c => (Number(bal[c]) || 0) > 0);
       if (!conSaldo.length) return;                  // no hay nada que pagar
       const txt = conSaldo.map(c => money(bal[c], 0, c)).join(' · ');
-      const dt = nextDueDate(a.dueDay, today);
+      let dt = nextDueDate(a.dueDay, today);
+      let vueltas = 0;
+      while (dueIsSkipped('skip|' + a.id + '|' + dt) && vueltas < 24) { dt = nextDueDate(a.dueDay, isoAddDays(dt, 1)); vueltas++; }
       out.push({ kind: 'credito', icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · saldo ' + txt, date: dt, amount: accBalance(a), ref: 'skip|' + a.id + '|' + dt });
     }
     if (a.type === 'prestamo' && a.dueDay && !a.loanId) {
       const montoP = Number(a.payment) || Number(a.balance) || 0;
       if (!(montoP > 0)) return;                    // no hay nada que pagar
-      const dt = nextDueDate(a.dueDay, today);
+      let dt = nextDueDate(a.dueDay, today);
+      let vueltas = 0;
+      while (dueIsSkipped('skip|' + a.id + '|' + dt) && vueltas < 24) { dt = nextDueDate(a.dueDay, isoAddDays(dt, 1)); vueltas++; }
       out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: dt, amount: montoP, ref: 'skip|' + a.id + '|' + dt });
     }
     if (a.type === 'deuda' && a.dueDate && (Number(a.balance) || 0) > 0) {
@@ -980,7 +984,7 @@ function markDueDone(ref, mode) {
     if (mode === 'skip') {
       r.next = addPeriodISO(r.next, r.every, r.unit);
       r.done = (Number(r.done) || 0) + 1;
-      saveState(); render();
+      saveState(); render(); closeSheet();
       toast('«' + r.name + '» quitado de la lista (sin registrar nada)');
       return;
     }
@@ -988,7 +992,7 @@ function markDueDone(ref, mode) {
     if (!hecho) { toast('No hay nada que registrar (saldo 0 o préstamo al día)'); return; }
     r.next = recNextAfter(r);
     r.done = (Number(r.done) || 0) + 1;
-    saveState(); render();
+    saveState(); render(); closeSheet();
     const tA = r.kind === 'transfer' ? accById(r.toId) : null;
     toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» registrado');
     return;
@@ -999,22 +1003,30 @@ function markDueDone(ref, mode) {
     if (mode === 'skip') {
       S.settings.paidSkip = S.settings.paidSkip || {};
       S.settings.paidSkip[ref] = todayISO();
-      saveState(); render();
+      saveState(); render(); closeSheet();
       toast('Quitado de la lista hasta la próxima fecha');
       return;
     }
     const s = PFFin.loanSummary(l, todayISO());
     const total = (s.rows || []).length || 9999;
     l.paidCount = Math.min((s.paidCount || 0) + 1, total);
-    saveState(); render();
+    saveState(); render(); closeSheet();
     toast('Cuota de «' + (l.name || 'préstamo') + '» marcada como pagada');
     return;
   }
   if (p[0] === 'skip' && p[1]) {
     S.settings.paidSkip = S.settings.paidSkip || {};
     S.settings.paidSkip[ref] = todayISO();
-    saveState(); render();
-    toast('Quitado de la lista hasta la próxima fecha');
+    saveState(); render(); closeSheet();
+    const accS = accById(p[1]);
+    let msg = 'Quitado de la lista hasta la próxima fecha';
+    if (accS && accS.dueDay && p[2]) {
+      let dtS = nextDueDate(accS.dueDay, isoAddDays(p[2], 1));
+      let vv = 0;
+      while (dueIsSkipped('skip|' + accS.id + '|' + dtS) && vv < 24) { dtS = nextDueDate(accS.dueDay, isoAddDays(dtS, 1)); vv++; }
+      msg = 'Pagado este vencimiento: el próximo queda para el ' + fmtDay(dtS, true);
+    }
+    toast(msg);
   }
 }
 function undoDueDone(ref) {

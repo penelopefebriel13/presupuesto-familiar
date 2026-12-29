@@ -93,6 +93,11 @@ function nextDueDate(day, fromISO) {
   }
   return iso;
 }
+function isoAddDaysLocal(iso, n) {
+  const d = new Date(iso + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 function fmtDay(iso) {
   if (!iso) return '';
@@ -146,7 +151,10 @@ function dueItems(S, ahead) {
       const bal = accBalances(a);
       const ds = Object.keys(bal).filter(c => bal[c] > 0);
       if (!ds.length) return;                       // sin deuda: no se avisa
-      const dtC = nextDueDate(a.dueDay, today);
+      let dtC = nextDueDate(a.dueDay, today);
+      const paidSkipC = (S.settings && S.settings.paidSkip) || {};
+      let vl = 0;
+      while (paidSkipC['skip|' + a.id + '|' + dtC] && vl < 24) { dtC = nextDueDate(a.dueDay, isoAddDaysLocal(dtC, 1)); vl++; }
       out.push({ icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · ' + ds.map(c => money(bal[c], c)).join(' · '), date: dtC, amount: accBalance(a), ref: 'skip|' + a.id + '|' + dtC });
     }
     if (a.type === 'prestamo' && a.dueDay && !a.loanId) {
