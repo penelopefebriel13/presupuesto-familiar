@@ -462,7 +462,76 @@ function openAccSheet(id, prefill) {
 
   html += '<div class="btn-row sheet-foot">' + (a ? '<button class="btn danger" data-act="deleteAcc" data-id="' + a.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
     '<button class="btn primary" data-act="saveAcc" data-id="' + (a ? a.id : '') + '">' + (a ? 'Guardar' : 'Agregar') + '</button></div>';
+  if (a && ['credito', 'corriente', 'ahorro', 'debito', 'efectivo'].indexOf(type) >= 0) {
+    html += '<div class="btn-row" style="margin-top:10px"><button class="btn sm block" data-act="openReconcile" data-id="' + a.id + '">⚖️ Cuadrar el saldo (asiento de cuadre)</button></div>';
+  }
   openSheet(html);
+}
+
+/* ---------- asiento de cuadre: igualar el saldo de la app al saldo real ---------- */
+function reconcileVals(a) {
+  if (!a) return [];
+  if (a.type === 'credito') {
+    const bal = accBalances(a) || {};
+    return accCurrencies(a).map(c => ({ cur: c, val: round2(Number(bal[c]) || 0) }));
+  }
+  return [{ cur: baseCur(), val: round2(Number(a.balance) || 0) }];
+}
+function openReconcileSheet(id) {
+  const a = accById(id);
+  if (!a) return;
+  const isCard = a.type === 'credito';
+  const vals = reconcileVals(a);
+  let html = sheetHead('Cuadre de ' + a.name, 'Igualas el saldo de la app al saldo real y la diferencia queda como asiento de cuadre');
+  html += '<div class="card tight"><div class="small">Saldo según la app</div>' +
+    '<div style="font-size:26px;font-weight:800;letter-spacing:-.02em">' + esc(vals.map(v => money(v.val, 2, v.cur)).join(' · ')) + '</div>' +
+    '<div class="small" style="margin-top:2px">' + (isCard ? 'Balance a pagar' : 'Balance a la fecha') + (isCard ? ' (en cada moneda)' : '') + '</div></div>';
+  vals.forEach(v => {
+    html += '<div class="field"><label>Saldo real en ' + esc(CUR_LABEL[v.cur] || v.cur) + ' — ' + (isCard ? 'lo que debes según el banco' : 'lo que hay en el banco') + '</label>' +
+      '<div class="amount-wrap"><span class="cur">' + esc(curSym(v.cur)) + '</span>' +
+      '<input data-fk="real_' + v.cur + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(amtStr(v.val)) + '"></div></div>';
+  });
+  html += '<div class="row2"><div><div class="flabel">Fecha</div><input class="input" data-fk="rcDate" type="date" value="' + esc(todayISO()) + '"></div>' +
+    '<div><div class="flabel">Nota (opcional)</div><input class="input" data-fk="rcNote" type="text" placeholder="Ej.: comisión, redondeo, cargo no registrado" value=""></div></div>';
+  html += '<div class="hint">Solo cambia lo que difiera: la app calcula la diferencia y la registra como asiento «Cuadre» en Transferencias y pagos (no entra en presupuesto, gastos por categoría ni reportes de gasto). Si eliminas el cuadre, el saldo vuelve a como estaba.</div>';
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="openAcc" data-id="' + a.id + '">Volver</button>' +
+    '<button class="btn primary" data-act="saveReconcile" data-id="' + a.id + '">Registrar cuadre</button></div>';
+  openSheet(html);
+}
+function saveReconcileFromSheet(id) {
+  const a = accById(id);
+  const sh = document.querySelector('#sheetRoot .sheet');
+  if (!a || !sh) return;
+  const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
+  const date = v('rcDate') || todayISO();
+  const note = v('rcNote').trim();
+  const difs = [];
+  reconcileVals(a).forEach(x => {
+    const raw = v('real_' + x.cur);
+    if (raw === '' || raw === null) return;
+    const val = PFParsers.parseAmount(raw);
+    if (val === null || isNaN(val)) return;
+    const d = round2(val - x.val);
+    if (Math.abs(d) >= 0.005) difs.push({ cur: x.cur, delta: d });
+  });
+  if (!difs.length) { toast('El saldo coincide: no hay diferencia que cuadrar'); return; }
+  S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
+  difs.forEach(x => {
+    const applied = [];
+    const ap = accBalanceDelta(a, x.cur, x.delta);
+    if (ap) applied.push(ap);
+    const abs = round2(Math.abs(x.delta));
+    S.transfers.push({
+      id: uid(), date: date, kind: 'ajuste', fromId: a.id, toId: null, amount: abs, cur: x.cur,
+      amountBase: round2(abs * (x.cur === baseCur() ? 1 : (fxRate(x.cur) || 1))),
+      note: note, applied: applied, createdAt: Date.now(), delta: round2(x.delta)
+    });
+  });
+  saveState();
+  closeSheet();
+  UI.month = monthKey(date);
+  render();
+  toast('Cuadre registrado: ' + difs.map(x => (x.delta > 0 ? '+' : '−') + money(Math.abs(x.delta), 2, x.cur)).join(' · '));
 }
 
 function accSheetRead() {

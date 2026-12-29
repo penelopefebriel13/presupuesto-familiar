@@ -277,6 +277,8 @@ document.addEventListener('click', function (ev) {
     case 'forceUpdate': hardUpdate(); break;
     case 'fxRefresh': refreshFxRates(true); break;
     case 'openTransfer': openTransferSheet(); break;
+    case 'openReconcile': openReconcileSheet(el.getAttribute('data-id')); break;
+    case 'saveReconcile': saveReconcileFromSheet(el.getAttribute('data-id')); break;
     case 'saveTransfer': saveTransferFromSheet(); break;
     case 'payCardFull': payCardFull(el.getAttribute('data-id')); break;
     case 'cardCutPay': { const id = el.getAttribute('data-id'); apDismiss(); openTransferSheet({ kind: 'ccpay', toId: id }); break; }

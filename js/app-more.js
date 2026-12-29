@@ -36,7 +36,7 @@ const TR_KINDS = [
   { v: 'loanpay', n: 'Pago de préstamo', i: '🏠' },
   { v: 'debtpay', n: 'Pago de deuda', i: '🤝' }
 ];
-const TR_META = { transfer: { i: '⇄', n: 'Transferencia' }, ccpay: { i: '💳', n: 'Pago de tarjeta' }, loanpay: { i: '🏠', n: 'Pago de préstamo' }, debtpay: { i: '🤝', n: 'Pago de deuda' } };
+const TR_META = { transfer: { i: '⇄', n: 'Transferencia' }, ccpay: { i: '💳', n: 'Pago de tarjeta' }, loanpay: { i: '🏠', n: 'Pago de préstamo' }, debtpay: { i: '🤝', n: 'Pago de deuda' }, ajuste: { i: '⚖️', n: 'Cuadre' } };
 
 function cashAccounts() { return S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0); }
 function transferFromOptions(kind) {
@@ -238,8 +238,9 @@ function openTransferDetail(id) {
   const from = accById(t.fromId), to = accById(t.toId);
   const meta = TR_META[t.kind] || TR_META.transfer;
   let html = sheetHead(meta.n, fmtDay(t.date, true));
-  html += '<div class="card tight"><div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' + money(t.amount, 2, t.cur) + '</div>' +
-    '<div class="small" style="margin-top:4px">' + esc((from ? from.name : '—') + ' → ' + (to ? to.name : '—')) + '</div>' +
+  html += '<div class="card tight"><div style="font-size:28px;font-weight:800;letter-spacing:-.02em">' +
+    (t.kind === 'ajuste' ? ((Number(t.delta) || 0) > 0 ? '+' : '−') : '') + money(t.amount, 2, t.cur) + '</div>' +
+    '<div class="small" style="margin-top:4px">' + esc(t.kind === 'ajuste' ? ((from ? from.name : '—') + ' · ajuste de saldo' + ((Number(t.delta) || 0) < 0 ? ' (bajó)' : ' (subió)')) : ((from ? from.name : '—') + ' → ' + (to ? to.name : '—'))) + '</div>' +
     (t.note ? '<div class="small" style="margin-top:2px">' + esc(t.note) + '</div>' : '') + '</div>';
   html += '<div class="btn-row sheet-foot"><button class="btn danger" data-act="deleteTransfer" data-id="' + t.id + '">Eliminar</button>' +
     '<button class="btn" data-act="closeSheet">Cerrar</button></div>';
@@ -262,13 +263,17 @@ function viewTransferencias() {
     html += '<div class="rows" style="margin-top:12px">' + list.map(t => {
       const from = accById(t.fromId), to = accById(t.toId);
       const meta = TR_META[t.kind] || TR_META.transfer;
-      const title = t.kind === 'transfer' ? ((from ? from.name : '—') + ' → ' + (to ? to.name : '—')) : (meta.n + ' · ' + (to ? to.name : '—'));
-      const sub = fmtDay(t.date) + ' · de ' + (from ? from.name : '—') + (t.note ? ' · ' + t.note : '');
+      const esAj = t.kind === 'ajuste';
+      const title = esAj ? ('Cuadre · ' + (from ? from.name : '—')) : (t.kind === 'transfer' ? ((from ? from.name : '—') + ' → ' + (to ? to.name : '—')) : (meta.n + ' · ' + (to ? to.name : '—')));
+      const sub = esAj
+        ? fmtDay(t.date) + ' · ' + ((Number(t.delta) || 0) > 0 ? 'subió ' : 'bajó ') + money(t.amount, 2, t.cur) + (t.note ? ' · ' + t.note : '')
+        : fmtDay(t.date) + ' · de ' + (from ? from.name : '—') + (t.note ? ' · ' + t.note : '');
+      const signo = esAj ? ((Number(t.delta) || 0) > 0 ? '+' : '−') : '';
       return '<button class="row" data-act="openTransferRow" data-id="' + t.id + '"><span class="ricon">' + meta.i + '</span>' +
         '<span class="rmain"><span class="rtitle">' + esc(title) + '</span><span class="rsub">' + esc(sub) + '</span></span>' +
-        '<span class="ramt">' + money(t.amount, 2, t.cur) + '</span></button>';
+        '<span class="ramt">' + signo + money(t.amount, 2, t.cur) + '</span></button>';
     }).join('') + '</div>';
-    const total = round2(list.reduce((a, t) => a + (Number(t.amountBase) || 0), 0));
+    const total = round2(list.filter(t => t.kind !== 'ajuste').reduce((a, t) => a + (Number(t.amountBase) || 0), 0));
     html += '<div class="card tight" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center"><span class="small">Total movido en ' + esc(MONTHS[Number(k.slice(5, 7)) - 1]) + '</span><b>' + money(total, 0) + '</b></div>';
   }
   html += '</div>';
