@@ -191,16 +191,16 @@ function dueItems(S, ahead) {
       } else amt = Number(r.amount) || 0;
       const soloCur = (r.payCur && r.payCur !== 'all') ? r.payCur : '';
       if (soloCur && r.autoAmount && tA) amt = (accBalances(tA)[soloCur] || 0) * (fxRate(S, soloCur) || 1);
-      out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (soloCur ? ' · solo ' + soloCur : ''), date: r.next, amount: amt, ref: 'rec|' + r.id });
+      out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (soloCur ? ' · solo ' + soloCur : ''), date: r.next, amount: amt, ref: 'rec|' + r.id + '|' + r.next });
       return;
     }
     const esIngreso = r.kind === 'ingreso';
     const rc = r.currency || baseCur(S);
-    out.push({ icon: esIngreso ? '💰' : '🔁', title: r.name, sub: esIngreso ? 'Ingreso fijo' : 'Gasto fijo', date: r.next, amount: (Number(r.amount) || 0) * (fxRate(S, rc) || 1), ref: 'rec|' + r.id });
+    out.push({ icon: esIngreso ? '💰' : '🔁', title: r.name, sub: esIngreso ? 'Ingreso fijo' : 'Gasto fijo', date: r.next, amount: (Number(r.amount) || 0) * (fxRate(S, rc) || 1), ref: 'rec|' + r.id + '|' + r.next });
   });
   const paidSkip = (S.settings && S.settings.paidSkip) || {};
   return out
-    .filter(x => x.date && !(x.ref && paidSkip[x.ref]) && daysBetween(today, x.date) >= 0 && daysBetween(today, x.date) <= ahead)
+    .filter(x => x.date && !(x.ref && paidSkip[x.ref]) && (Number(x.amount) || 0) > 0 && daysBetween(today, x.date) >= 0 && daysBetween(today, x.date) <= ahead)
     .map(x => Object.assign(x, { days: daysBetween(today, x.date) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }

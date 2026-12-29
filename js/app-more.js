@@ -849,15 +849,19 @@ function dueItems(daysAhead) {
     if (a.type === 'credito' && a.dueDay) {
       if (hayFijo(a.id)) return;                    // ya se avisa por su pago fijo
       const bal = accBalances(a);
-      const txt = Object.keys(bal).map(c => money(bal[c], 0, c)).join(' · ');
+      const conSaldo = Object.keys(bal).filter(c => (Number(bal[c]) || 0) > 0);
+      if (!conSaldo.length) return;                  // no hay nada que pagar
+      const txt = conSaldo.map(c => money(bal[c], 0, c)).join(' · ');
       const dt = nextDueDate(a.dueDay, today);
       out.push({ kind: 'credito', icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · saldo ' + txt, date: dt, amount: accBalance(a), ref: 'skip|' + a.id + '|' + dt });
     }
     if (a.type === 'prestamo' && a.dueDay && !a.loanId) {
+      const montoP = Number(a.payment) || Number(a.balance) || 0;
+      if (!(montoP > 0)) return;                    // no hay nada que pagar
       const dt = nextDueDate(a.dueDay, today);
-      out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: dt, amount: Number(a.payment) || Number(a.balance) || 0, ref: 'skip|' + a.id + '|' + dt });
+      out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: dt, amount: montoP, ref: 'skip|' + a.id + '|' + dt });
     }
-    if (a.type === 'deuda' && a.dueDate) {
+    if (a.type === 'deuda' && a.dueDate && (Number(a.balance) || 0) > 0) {
       out.push({ kind: 'deuda', icon: '🤝', title: 'Deuda: ' + a.name, sub: (a.bank ? a.bank + ' · ' : '') + 'debo ' + money(a.balance, 0), date: a.dueDate, amount: Number(a.balance) || 0, ref: 'skip|' + a.id + '|' + a.dueDate });
     }
   });
@@ -869,8 +873,9 @@ function dueItems(daysAhead) {
     const s = PFFin.loanSummary(l, today);
     if (s.saldo <= 0) return;
     const next = s.nextRow;
+    if (!next || !((Number(next.cuota) || 0) > 0)) return;   // no hay cuota pendiente
     const dtL = (next && next.date) ? next.date : nextDueDate(day, today);
-    out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (next ? next.n : '') + ' de ' + l.months + ' · tabla de amortización', date: dtL, amount: next ? next.cuota : 0, ref: 'loan|' + l.id });
+    out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (next ? next.n : '') + ' de ' + l.months + ' · tabla de amortización', date: dtL, amount: next ? next.cuota : 0, ref: 'loan|' + l.id + '|' + dtL });
   });
   (S.recurring || []).forEach(r => {
     if (r.remind === false || recEnded(r)) return;
@@ -882,39 +887,97 @@ function dueItems(daysAhead) {
         ? (esPrestD ? ((loanPayDue(tA) || {}).cuota || 0)
           : (tA ? (soloD ? ((accBalances(tA)[soloD] || 0) * (fxRate(soloD) || 1)) : accBalance(tA)) : 0))
         : ((Number(r.amount) || 0) * (r.currency && r.currency !== baseCur() ? (fxRate(r.currency) || 1) : 1));
-      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: (esPrestD ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (r.autoAmount ? (esPrestD ? ' · monto: cuota' : (soloD ? ' · monto: saldo en ' + soloD : ' · monto: saldo')) : (soloD ? ' · fijo en ' + soloD : '')), date: r.next, amount: amtD, ref: 'rec|' + r.id });
+      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: (esPrestD ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (r.autoAmount ? (esPrestD ? ' · monto: cuota' : (soloD ? ' · monto: saldo en ' + soloD : ' · monto: saldo')) : (soloD ? ' · fijo en ' + soloD : '')), date: r.next, amount: amtD, ref: 'rec|' + r.id + '|' + r.next });
       return;
     }
     const esIngreso = r.kind === 'ingreso';
     const rc = r.currency || baseCur();
-    out.push({ kind: 'fijo', icon: esIngreso ? '💰' : '🔁', title: r.name, sub: (esIngreso ? 'Ingreso fijo · ' : 'Gasto fijo · ') + recEveryLabel(r.every, r.unit), date: r.next, amount: (Number(r.amount) || 0) * (rc === baseCur() ? 1 : (fxRate(rc) || 1)), ref: 'rec|' + r.id });
+    out.push({ kind: 'fijo', icon: esIngreso ? '💰' : '🔁', title: r.name, sub: (esIngreso ? 'Ingreso fijo · ' : 'Gasto fijo · ') + recEveryLabel(r.every, r.unit), date: r.next, amount: (Number(r.amount) || 0) * (rc === baseCur() ? 1 : (fxRate(rc) || 1)), ref: 'rec|' + r.id + '|' + r.next });
   });
   return out
-    .filter(x => x.date && !dueIsSkipped(x.ref) && daysBetween(today, x.date) <= ahead && daysBetween(today, x.date) >= -400)
+    .filter(x => x.date && !dueIsSkipped(x.ref) && (Number(x.amount) || 0) > 0 && daysBetween(today, x.date) <= ahead && daysBetween(today, x.date) >= -400)
     .map(x => Object.assign(x, { days: daysBetween(today, x.date) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-/* marcar un pago próximo como realizado: registra el movimiento si es fijo, marca la cuota si es préstamo, o lo quita hasta la próxima fecha */
-function markDueDone(ref) {
+/* ¿qué hago con este pago? — pregunta antes de registrar nada */
+function openDueAsk(ref) {
+  const it = dueItems(400).find(x => x.ref === ref);
+  if (!it) { toast('Ese pago ya no está en la lista'); return; }
+  const p = String(ref).split('|');
+  const tipo = p[0];
+  let html = sheetHead(it.title, '¿Qué hago con este pago?');
+  html += '<div class="card tight"><div style="font-size:24px;font-weight:800;letter-spacing:-.02em">' + (it.amount ? money(it.amount, 2, baseCur()) : '') + '</div>' +
+    '<div class="small" style="margin-top:2px">' + esc(fmtDay(it.date, true) + ' · ' + dueLabel(it.days) + (it.sub ? ' · ' + it.sub : '')) + '</div></div>';
+  if (tipo === 'rec') {
+    const r = (S.recurring || []).find(x => x.id === p[1]);
+    const esTr = r && r.kind === 'transfer';
+    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">' +
+      (esTr ? 'Registrar el pago ahora' : (r && r.kind === 'ingreso' ? 'Registrar el ingreso ahora' : 'Registrar el gasto ahora')) + '</button></div>';
+    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista (ya lo pagué por fuera)</button></div>';
+    html += '<div class="hint">«Registrar» anota el movimiento con fecha ' + esc(fmtDay(it.date, true)) + ' y pasa al próximo mes. «Solo quitarlo» no anota nada y también pasa al próximo mes.</div>';
+  } else if (tipo === 'loan') {
+    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">Marcar la cuota como pagada</button></div>';
+    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista</button></div>';
+    html += '<div class="hint">«Marcar como pagada» avanza la tabla de amortización (sube «Cuotas ya pagadas»). «Solo quitarlo» lo oculta sin tocar la tabla.</div>';
+  } else {
+    const acc = accById(p[1]);
+    const esTarj = acc && acc.type === 'credito';
+    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="pay">' +
+      (esTarj ? 'Ir a pagar la tarjeta…' : (acc && acc.type === 'deuda' ? 'Ir a pagar la deuda…' : 'Ir a pagar…')) + '</button></div>';
+    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista (ya lo pagué)</button></div>';
+    html += '<div class="hint">«Ir a pagar» abre el pago con el monto precargado (ahí eliges cuenta, moneda y fecha). «Solo quitarlo» lo quita de la lista hasta la próxima fecha, sin tocar saldos.</div>';
+  }
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cancelar</button></div>';
+  openSheet(html);
+}
+function dueAct(ref, act) {
+  if (act === 'pay') {
+    const p = String(ref).split('|');
+    const acc = accById(p[1]);
+    if (!acc) return;
+    if (acc.type === 'credito') openTransferSheet({ kind: 'ccpay', toId: acc.id });
+    else if (acc.type === 'deuda') openTransferSheet({ kind: 'debtpay', toId: acc.id });
+    else openTransferSheet({ kind: 'transfer', toId: acc.id });
+    return;
+  }
+  markDueDone(ref, act === 'skip' ? 'skip' : 'reg');
+}
+
+/* marcar un pago próximo como realizado: 'reg' lo registra; 'skip' solo lo quita hasta la próxima fecha */
+function markDueDone(ref, mode) {
   if (!ref) return;
   const p = String(ref).split('|');
   if (p[0] === 'rec') {
     const r = (S.recurring || []).find(x => x.id === p[1]);
     if (!r) return;
     if (recEnded(r)) { toast('Ese fijo ya terminó'); return; }
+    if (mode === 'skip') {
+      r.next = addPeriodISO(r.next, r.every, r.unit);
+      r.done = (Number(r.done) || 0) + 1;
+      saveState(); render();
+      toast('«' + r.name + '» quitado de la lista (sin registrar nada)');
+      return;
+    }
     const hecho = createRecurringExpense(r, r.next);
     if (!hecho) { toast('No hay nada que registrar (saldo 0 o préstamo al día)'); return; }
     r.next = recNextAfter(r);
     r.done = (Number(r.done) || 0) + 1;
     saveState(); render();
     const tA = r.kind === 'transfer' ? accById(r.toId) : null;
-    toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» marcado como realizado');
+    toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» registrado');
     return;
   }
   if (p[0] === 'loan') {
     const l = loanById(p[1]);
     if (!l) return;
+    if (mode === 'skip') {
+      S.settings.paidSkip = S.settings.paidSkip || {};
+      S.settings.paidSkip[ref] = todayISO();
+      saveState(); render();
+      toast('Quitado de la lista hasta la próxima fecha');
+      return;
+    }
     const s = PFFin.loanSummary(l, todayISO());
     const total = (s.rows || []).length || 9999;
     l.paidCount = Math.min((s.paidCount || 0) + 1, total);
@@ -926,7 +989,7 @@ function markDueDone(ref) {
     S.settings.paidSkip = S.settings.paidSkip || {};
     S.settings.paidSkip[ref] = todayISO();
     saveState(); render();
-    toast('Marcado como realizado: no vuelve a salir para esa fecha');
+    toast('Quitado de la lista hasta la próxima fecha');
   }
 }
 function undoDueDone(ref) {
@@ -1002,7 +1065,7 @@ function upcomingCard() {
     html += '<div class="row"><span class="ricon">' + it.icon + '</span>' +
       '<span class="rmain"><span class="rtitle">' + esc(it.title) + '</span><span class="rsub"' + (late ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(when + ' · ' + fmtDay(it.date)) + '</span></span>' +
       '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span>' +
-      '<button class="icon-btn" data-act="dueDone" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
+      '<button class="icon-btn" data-act="dueAsk" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
   });
   html += '</div>';
   return html;
@@ -1034,16 +1097,17 @@ function viewVencimientos() {
         '<span class="rmain"><span class="rtitle">' + esc(it.title) + '</span>' +
         '<span class="rsub"' + (late ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(fmtDay(it.date, true) + ' · ' + dueLabel(it.days) + (it.sub ? ' · ' + it.sub : '')) + '</span></span>' +
         '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span>' +
-        '<button class="icon-btn" data-act="dueDone" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
+        '<button class="icon-btn" data-act="dueAsk" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
     }).join('') + '</div>';
-    html += '<p class="small" style="margin:8px 2px 0">Toca <b>✓</b> en un pago que ya hiciste: si es un fijo lo registra (gasto o pago), si es una cuota de préstamo la marca pagada y, si es una TC o deuda, la quita de la lista hasta la próxima fecha.</p>';
+    html += '<p class="small" style="margin:8px 2px 0">Toca <b>✓</b> en un pago que ya hiciste: la app te pregunta si quieres <b>registrarlo</b> (fijo o cuota) o solo <b>quitarlo de la lista</b> hasta la próxima fecha.</p>';
     const skips = Object.keys(S.settings.paidSkip || {});
     if (skips.length) {
       html += '<div class="section-title" style="margin-top:16px"><h2>Marcados como realizados</h2><span class="small">' + skips.length + '</span></div><div class="rows">' +
         skips.slice(-10).reverse().map(k => {
           const pp = String(k).split('|');
           const acc = pp[1] ? accById(pp[1]) : null;
-          return '<div class="row"><span class="ricon">✓</span><span class="rmain"><span class="rtitle">' + esc(acc ? acc.name : 'Pago') + '</span><span class="rsub">' + esc('para el ' + fmtDay(pp[2], true) + ' · marcado ' + fmtDay(S.settings.paidSkip[k], true)) + '</span></span>' +
+          const ln = pp[0] === 'loan' ? (typeof loanById === 'function' ? loanById(pp[1]) : null) : null;
+          return '<div class="row"><span class="ricon">✓</span><span class="rmain"><span class="rtitle">' + esc(acc ? acc.name : (ln ? (ln.name || 'Préstamo') : 'Pago')) + '</span><span class="rsub">' + esc('para el ' + fmtDay(pp[2], true) + ' · marcado ' + fmtDay(S.settings.paidSkip[k], true)) + '</span></span>' +
             '<button class="btn sm" data-act="dueUndo" data-ref="' + esc(k) + '">Deshacer</button></div>';
         }).join('') + '</div>';
     }
