@@ -146,13 +146,14 @@ function dueItems(S, ahead) {
       const bal = accBalances(a);
       const ds = Object.keys(bal).filter(c => bal[c] > 0);
       if (!ds.length) return;                       // sin deuda: no se avisa
-      out.push({ icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · ' + ds.map(c => money(bal[c], c)).join(' · '), date: nextDueDate(a.dueDay, today), amount: accBalance(a) });
+      const dtC = nextDueDate(a.dueDay, today);
+      out.push({ icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · ' + ds.map(c => money(bal[c], c)).join(' · '), date: dtC, amount: accBalance(a), ref: 'skip|' + a.id + '|' + dtC });
     }
     if (a.type === 'prestamo' && a.dueDay && !a.loanId) {
       out.push({ icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: nextDueDate(a.dueDay, today), amount: Number(a.payment) || Number(a.balance) || 0 });
     }
     if (a.type === 'deuda' && a.dueDate) {
-      out.push({ icon: '🤝', title: 'Deuda: ' + a.name, sub: (a.bank ? a.bank + ' · ' : '') + 'debo ' + money(a.balance, baseCur(S)), date: a.dueDate, amount: Number(a.balance) || 0 });
+      out.push({ icon: '🤝', title: 'Deuda: ' + a.name, sub: (a.bank ? a.bank + ' · ' : '') + 'debo ' + money(a.balance, baseCur(S)), date: a.dueDate, amount: Number(a.balance) || 0, ref: 'skip|' + a.id + '|' + a.dueDate });
     }
   });
   (S.loans || []).forEach(l => {
@@ -171,7 +172,8 @@ function dueItems(S, ahead) {
     }
     if (months && paid >= months) return;
     const cuota = Number(l.payment) > 0 ? Number(l.payment) : annuity(Number(l.principal) || 0, l.annualRate, months);
-    out.push({ icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (paid + 1) + ' de ' + months + ' · tabla de amortización', date: nextDueDate(day, today), amount: cuota });
+    const dtL = addMonths(l.startDate, paid) || nextDueDate(day, today);
+    out.push({ icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (paid + 1) + ' de ' + months + ' · tabla de amortización', date: dtL, amount: cuota });
   });
   (S.recurring || []).forEach(r => {
     if (r.remind === false) return;
@@ -189,15 +191,16 @@ function dueItems(S, ahead) {
       } else amt = Number(r.amount) || 0;
       const soloCur = (r.payCur && r.payCur !== 'all') ? r.payCur : '';
       if (soloCur && r.autoAmount && tA) amt = (accBalances(tA)[soloCur] || 0) * (fxRate(S, soloCur) || 1);
-      out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (soloCur ? ' · solo ' + soloCur : ''), date: r.next, amount: amt });
+      out.push({ icon: '💳', title: r.name, sub: (esPrest ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (soloCur ? ' · solo ' + soloCur : ''), date: r.next, amount: amt, ref: 'rec|' + r.id });
       return;
     }
     const esIngreso = r.kind === 'ingreso';
     const rc = r.currency || baseCur(S);
-    out.push({ icon: esIngreso ? '💰' : '🔁', title: r.name, sub: esIngreso ? 'Ingreso fijo' : 'Gasto fijo', date: r.next, amount: (Number(r.amount) || 0) * (fxRate(S, rc) || 1) });
+    out.push({ icon: esIngreso ? '💰' : '🔁', title: r.name, sub: esIngreso ? 'Ingreso fijo' : 'Gasto fijo', date: r.next, amount: (Number(r.amount) || 0) * (fxRate(S, rc) || 1), ref: 'rec|' + r.id });
   });
+  const paidSkip = (S.settings && S.settings.paidSkip) || {};
   return out
-    .filter(x => x.date && daysBetween(today, x.date) >= 0 && daysBetween(today, x.date) <= ahead)
+    .filter(x => x.date && !(x.ref && paidSkip[x.ref]) && daysBetween(today, x.date) >= 0 && daysBetween(today, x.date) <= ahead)
     .map(x => Object.assign(x, { days: daysBetween(today, x.date) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }

@@ -288,6 +288,8 @@ document.addEventListener('click', function (ev) {
     case 'notifyPerm': askNotifyPerm(); break;
     case 'dueMail': dueMail(); break;
     case 'dueWa': dueWa(); break;
+    case 'dueDone': markDueDone(el.getAttribute('data-ref')); break;
+    case 'dueUndo': undoDueDone(el.getAttribute('data-ref')); break;
     case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
     case 'deleteTransfer': deleteTransfer(el.getAttribute('data-id')); break;
     case 'openRec': openRecurringSheet(el.getAttribute('data-id'), el.getAttribute('data-kind') ? { kind: el.getAttribute('data-kind') } : null); break;

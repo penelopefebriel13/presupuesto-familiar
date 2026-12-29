@@ -837,6 +837,9 @@ function dueLabel(days) {
 }
 
 /* lista de próximos pagos (TC, préstamos, deudas personales y gastos fijos) */
+function dueIsSkipped(ref) {
+  return !!(ref && S.settings && S.settings.paidSkip && S.settings.paidSkip[ref]);
+}
 function dueItems(daysAhead) {
   const today = todayISO();
   const ahead = daysAhead === undefined ? 60 : daysAhead;
@@ -847,13 +850,15 @@ function dueItems(daysAhead) {
       if (hayFijo(a.id)) return;                    // ya se avisa por su pago fijo
       const bal = accBalances(a);
       const txt = Object.keys(bal).map(c => money(bal[c], 0, c)).join(' · ');
-      out.push({ kind: 'credito', icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · saldo ' + txt, date: nextDueDate(a.dueDay, today), amount: accBalance(a) });
+      const dt = nextDueDate(a.dueDay, today);
+      out.push({ kind: 'credito', icon: '💳', title: 'Pago de ' + a.name, sub: 'Tarjeta · saldo ' + txt, date: dt, amount: accBalance(a), ref: 'skip|' + a.id + '|' + dt });
     }
     if (a.type === 'prestamo' && a.dueDay && !a.loanId) {
-      out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: nextDueDate(a.dueDay, today), amount: Number(a.payment) || Number(a.balance) || 0 });
+      const dt = nextDueDate(a.dueDay, today);
+      out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + a.name, sub: 'Préstamo · pago día ' + a.dueDay, date: dt, amount: Number(a.payment) || Number(a.balance) || 0, ref: 'skip|' + a.id + '|' + dt });
     }
     if (a.type === 'deuda' && a.dueDate) {
-      out.push({ kind: 'deuda', icon: '🤝', title: 'Deuda: ' + a.name, sub: (a.bank ? a.bank + ' · ' : '') + 'debo ' + money(a.balance, 0), date: a.dueDate, amount: Number(a.balance) || 0 });
+      out.push({ kind: 'deuda', icon: '🤝', title: 'Deuda: ' + a.name, sub: (a.bank ? a.bank + ' · ' : '') + 'debo ' + money(a.balance, 0), date: a.dueDate, amount: Number(a.balance) || 0, ref: 'skip|' + a.id + '|' + a.dueDate });
     }
   });
   S.loans.forEach(l => {
@@ -864,7 +869,8 @@ function dueItems(daysAhead) {
     const s = PFFin.loanSummary(l, today);
     if (s.saldo <= 0) return;
     const next = s.nextRow;
-    out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (next ? next.n : '') + ' de ' + l.months + ' · tabla de amortización', date: nextDueDate(day, today), amount: next ? next.cuota : 0 });
+    const dtL = (next && next.date) ? next.date : nextDueDate(day, today);
+    out.push({ kind: 'prestamo', icon: '🏠', title: 'Cuota de ' + (l.name || 'préstamo'), sub: 'Cuota ' + (next ? next.n : '') + ' de ' + l.months + ' · tabla de amortización', date: dtL, amount: next ? next.cuota : 0, ref: 'loan|' + l.id });
   });
   (S.recurring || []).forEach(r => {
     if (r.remind === false || recEnded(r)) return;
@@ -876,17 +882,58 @@ function dueItems(daysAhead) {
         ? (esPrestD ? ((loanPayDue(tA) || {}).cuota || 0)
           : (tA ? (soloD ? ((accBalances(tA)[soloD] || 0) * (fxRate(soloD) || 1)) : accBalance(tA)) : 0))
         : ((Number(r.amount) || 0) * (r.currency && r.currency !== baseCur() ? (fxRate(r.currency) || 1) : 1));
-      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: (esPrestD ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (r.autoAmount ? (esPrestD ? ' · monto: cuota' : (soloD ? ' · monto: saldo en ' + soloD : ' · monto: saldo')) : (soloD ? ' · fijo en ' + soloD : '')), date: r.next, amount: amtD });
+      out.push({ kind: 'fijo', icon: '💳', title: r.name, sub: (esPrestD ? 'Pago de préstamo · ' : 'Pago de tarjeta · ') + (tA ? tA.name : '—') + (r.autoAmount ? (esPrestD ? ' · monto: cuota' : (soloD ? ' · monto: saldo en ' + soloD : ' · monto: saldo')) : (soloD ? ' · fijo en ' + soloD : '')), date: r.next, amount: amtD, ref: 'rec|' + r.id });
       return;
     }
     const esIngreso = r.kind === 'ingreso';
     const rc = r.currency || baseCur();
-    out.push({ kind: 'fijo', icon: esIngreso ? '💰' : '🔁', title: r.name, sub: (esIngreso ? 'Ingreso fijo · ' : 'Gasto fijo · ') + recEveryLabel(r.every, r.unit), date: r.next, amount: (Number(r.amount) || 0) * (rc === baseCur() ? 1 : (fxRate(rc) || 1)) });
+    out.push({ kind: 'fijo', icon: esIngreso ? '💰' : '🔁', title: r.name, sub: (esIngreso ? 'Ingreso fijo · ' : 'Gasto fijo · ') + recEveryLabel(r.every, r.unit), date: r.next, amount: (Number(r.amount) || 0) * (rc === baseCur() ? 1 : (fxRate(rc) || 1)), ref: 'rec|' + r.id });
   });
   return out
-    .filter(x => x.date && daysBetween(today, x.date) <= ahead && daysBetween(today, x.date) >= -400)
+    .filter(x => x.date && !dueIsSkipped(x.ref) && daysBetween(today, x.date) <= ahead && daysBetween(today, x.date) >= -400)
     .map(x => Object.assign(x, { days: daysBetween(today, x.date) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/* marcar un pago próximo como realizado: registra el movimiento si es fijo, marca la cuota si es préstamo, o lo quita hasta la próxima fecha */
+function markDueDone(ref) {
+  if (!ref) return;
+  const p = String(ref).split('|');
+  if (p[0] === 'rec') {
+    const r = (S.recurring || []).find(x => x.id === p[1]);
+    if (!r) return;
+    if (recEnded(r)) { toast('Ese fijo ya terminó'); return; }
+    const hecho = createRecurringExpense(r, r.next);
+    if (!hecho) { toast('No hay nada que registrar (saldo 0 o préstamo al día)'); return; }
+    r.next = recNextAfter(r);
+    r.done = (Number(r.done) || 0) + 1;
+    saveState(); render();
+    const tA = r.kind === 'transfer' ? accById(r.toId) : null;
+    toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» marcado como realizado');
+    return;
+  }
+  if (p[0] === 'loan') {
+    const l = loanById(p[1]);
+    if (!l) return;
+    const s = PFFin.loanSummary(l, todayISO());
+    const total = (s.rows || []).length || 9999;
+    l.paidCount = Math.min((s.paidCount || 0) + 1, total);
+    saveState(); render();
+    toast('Cuota de «' + (l.name || 'préstamo') + '» marcada como pagada');
+    return;
+  }
+  if (p[0] === 'skip' && p[1]) {
+    S.settings.paidSkip = S.settings.paidSkip || {};
+    S.settings.paidSkip[ref] = todayISO();
+    saveState(); render();
+    toast('Marcado como realizado: no vuelve a salir para esa fecha');
+  }
+}
+function undoDueDone(ref) {
+  if (!ref || !S.settings.paidSkip) return;
+  delete S.settings.paidSkip[ref];
+  saveState(); render();
+  toast('Volvió a la lista de próximos pagos');
 }
 
 /* aviso de corte de tarjeta de crédito (2 días antes o el mismo día), una vez por corte */
@@ -954,7 +1001,8 @@ function upcomingCard() {
     const when = dueLabel(it.days);
     html += '<div class="row"><span class="ricon">' + it.icon + '</span>' +
       '<span class="rmain"><span class="rtitle">' + esc(it.title) + '</span><span class="rsub"' + (late ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(when + ' · ' + fmtDay(it.date)) + '</span></span>' +
-      '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span></div>';
+      '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span>' +
+      '<button class="icon-btn" data-act="dueDone" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
   });
   html += '</div>';
   return html;
@@ -985,8 +1033,20 @@ function viewVencimientos() {
       return '<div class="row wrap"><span class="ricon">' + it.icon + '</span>' +
         '<span class="rmain"><span class="rtitle">' + esc(it.title) + '</span>' +
         '<span class="rsub"' + (late ? ' style="color:var(--danger);font-weight:600"' : '') + '>' + esc(fmtDay(it.date, true) + ' · ' + dueLabel(it.days) + (it.sub ? ' · ' + it.sub : '')) + '</span></span>' +
-        '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span></div>';
+        '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span>' +
+        '<button class="icon-btn" data-act="dueDone" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
     }).join('') + '</div>';
+    html += '<p class="small" style="margin:8px 2px 0">Toca <b>✓</b> en un pago que ya hiciste: si es un fijo lo registra (gasto o pago), si es una cuota de préstamo la marca pagada y, si es una TC o deuda, la quita de la lista hasta la próxima fecha.</p>';
+    const skips = Object.keys(S.settings.paidSkip || {});
+    if (skips.length) {
+      html += '<div class="section-title" style="margin-top:16px"><h2>Marcados como realizados</h2><span class="small">' + skips.length + '</span></div><div class="rows">' +
+        skips.slice(-10).reverse().map(k => {
+          const pp = String(k).split('|');
+          const acc = pp[1] ? accById(pp[1]) : null;
+          return '<div class="row"><span class="ricon">✓</span><span class="rmain"><span class="rtitle">' + esc(acc ? acc.name : 'Pago') + '</span><span class="rsub">' + esc('para el ' + fmtDay(pp[2], true) + ' · marcado ' + fmtDay(S.settings.paidSkip[k], true)) + '</span></span>' +
+            '<button class="btn sm" data-act="dueUndo" data-ref="' + esc(k) + '">Deshacer</button></div>';
+        }).join('') + '</div>';
+    }
     html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="icsDue">📅 Añadir al Calendario (.ics)</button></div>';
     html += '<p class="small" style="margin:10px 2px 0">Descarga un archivo con los vencimientos y una alerta 2 días antes y el mismo día; al abrirlo, el Calendario del iPhone te ofrece agregarlos.</p>';
   }
