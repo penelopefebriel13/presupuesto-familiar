@@ -691,20 +691,33 @@ function recTargetChanged() {
   });
 }
 
-/* ---------- ingresos (sueldo, alquileres, etc.) ---------- */
+/* ¿qué quieres registrar? gasto, ingreso o transferencia/pago */
+function openRecordPicker() {
+  let html = sheetHead('¿Qué quieres registrar?', 'Gasto, ingreso o transferencia entre tus cuentas');
+  html += '<div class="rows" style="margin-top:6px">' +
+    '<button class="row" data-act="newExpense"><span class="ricon">🧾</span><span class="rmain"><span class="rtitle">Gasto</span><span class="rsub">Lo que pagaste: supermercado, colegio, cuotas…</span></span></button>' +
+    '<button class="row" data-act="openIncome"><span class="ricon">💰</span><span class="rmain"><span class="rtitle">Ingreso</span><span class="rsub">Lo que entra: sueldo, intereses de una inversión, cobros…</span></span></button>' +
+    '<button class="row" data-act="openTransfer"><span class="ricon">⇄</span><span class="rmain"><span class="rtitle">Transferencia o pago</span><span class="rsub">Mover entre tus cuentas o pagar una TC, préstamo o deuda</span></span></button>' +
+    '</div>';
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cancelar</button></div>';
+  openSheet(html);
+}
+
+/* ---------- ingresos (sueldo, alquileres, intereses, etc.) ---------- */
 function incomesOfMonth(k) { return (S.incomes || []).filter(i => String(i.date || '').slice(0, 7) === k); }
 function openIncomeSheet(id) {
   const inc = id ? (S.incomes || []).find(x => x.id === id) : null;
-  const d = Object.assign({ date: todayISO(), desc: '', amount: '', accId: '', note: '' }, inc || {});
-  const accs = S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0);
+  const d = Object.assign({ date: todayISO(), desc: '', amount: '', accId: '', note: '', sumToBalance: true }, inc || {});
+  const accs = S.accounts.filter(a => ['efectivo', 'corriente', 'ahorro', 'debito', 'inversion'].indexOf(a.type) >= 0);
   if (!d.accId || !accs.some(a => a.id === d.accId)) d.accId = (accs[0] || {}).id || '';
   let html = sheetHead(inc ? 'Editar ingreso' : 'Nuevo ingreso', 'Dinero que entra: sueldo, cobros, bonos…');
   html += '<div class="field"><label>Monto (' + esc(curSymbol()) + ')</label><div class="amount-wrap"><span class="cur">' + esc(curSymbol()) + '</span>' +
     '<input data-fk="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(amtStr(d.amount)) + '"></div></div>';
-  html += '<div class="field"><label>¿De dónde viene?</label><input class="input" data-fk="desc" type="text" value="' + esc(d.desc || '') + '" placeholder="Ej.: Sueldo, Alquiler apartamento"></div>';
+  html += '<div class="field"><label>¿De dónde viene?</label><input class="input" data-fk="desc" type="text" value="' + esc(d.desc || '') + '" placeholder="Ej.: Sueldo, Intereses de certificado, Alquiler"></div>';
   html += '<div class="field"><label>Fecha</label><input class="input" data-fk="date" type="date" value="' + esc(d.date) + '"></div>';
   html += '<div class="field"><div class="flabel">Cuenta donde entra</div><select class="input" data-fk="accId">' +
     (accs.length ? accs.map(a => '<option value="' + a.id + '"' + (a.id === d.accId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + '</option>').join('') : '<option value="">Sin cuentas</option>') + '</select></div>';
+  html += '<label class="check"><input type="checkbox" data-fk="sumToBalance"' + (d.sumToBalance !== false ? ' checked' : '') + '><span>Sumar este monto al saldo de la cuenta (intereses que se acumulan, sueldo que entra, etc.)</span></label>';
   html += '<div class="field"><label>Nota (opcional)</label><input class="input" data-fk="note" type="text" value="' + esc(d.note || '') + '"></div>';
   html += '<div class="btn-row sheet-foot">' + (inc ? '<button class="btn danger" data-act="deleteIncome" data-id="' + inc.id + '">Eliminar</button>' : '<button class="btn" data-act="closeSheet">Cancelar</button>') +
     '<button class="btn primary" data-act="saveIncome" data-id="' + (inc ? inc.id : '') + '">' + (inc ? 'Guardar' : 'Registrar ingreso') + '</button></div>';
@@ -717,22 +730,34 @@ function saveIncomeFromSheet(id) {
   const amount = PFParsers.parseAmount(v('amount'));
   if (amount === null || !(amount > 0)) { toast('Escribe un monto mayor que cero'); return; }
   const desc = v('desc').trim() || 'Ingreso';
+  const sumEl = sh.querySelector('[data-fk="sumToBalance"]');
+  const sumar = sumEl ? sumEl.checked : true;
+  const acc = accById(v('accId'));
   const rec = {
     id: id || uid(), date: v('date') || todayISO(), desc: desc.slice(0, 60), amount: round2(amount),
     accId: v('accId') || null, note: v('note').trim(), method: 'manual', currency: baseCur(), fx: 1,
-    amountBase: round2(amount), createdAt: Date.now()
+    amountBase: round2(amount), createdAt: Date.now(), sumToBalance: sumar, applied: []
   };
   S.incomes = Array.isArray(S.incomes) ? S.incomes : [];
-  if (id) { const i = S.incomes.find(x => x.id === id); if (i) Object.assign(i, rec); else S.incomes.push(rec); }
-  else S.incomes.push(rec);
+  const prev = id ? S.incomes.find(x => x.id === id) : null;
+  if (prev && Array.isArray(prev.applied)) {
+    prev.applied.forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
+  }
+  if (sumar && acc) {
+    const ap = accBalanceDelta(acc, baseCur(), round2(amount));
+    if (ap) rec.applied.push(ap);
+  }
+  if (prev) Object.assign(prev, rec); else S.incomes.push(rec);
   saveState();
   closeSheet();
   UI.month = monthKey(rec.date);
   render();
-  toast('Ingreso registrado');
+  toast('Ingreso registrado' + (rec.applied.length ? ' y sumado a ' + (acc ? acc.name : 'la cuenta') : ''));
 }
 function deleteIncome(id) {
-  if (!confirm('¿Eliminar este ingreso?')) return;
+  const inc = (S.incomes || []).find(x => x.id === id);
+  if (!confirm('¿Eliminar este ingreso?' + (inc && inc.applied && inc.applied.length ? ' Se descontará de la cuenta.' : ''))) return;
+  if (inc && Array.isArray(inc.applied)) inc.applied.forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
   S.incomes = (S.incomes || []).filter(x => x.id !== id);
   saveState();
   closeSheet();

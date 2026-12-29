@@ -306,6 +306,7 @@ document.addEventListener('click', function (ev) {
     case 'backdrop': if (ev.target === el) closeSheet(); break;
     case 'month': UI.filter.from = ''; UI.filter.to = ''; UI.month = shiftMonth(UI.month, Number(el.getAttribute('data-d'))); render(); break;
     case 'newExpense': openExpenseSheet(null); break;
+    case 'newRecord': openRecordPicker(); break;
     case 'newApplePay': openApplePaySheet(); break;
     case 'openExpense': openExpenseSheet(el.getAttribute('data-id')); break;
     case 'saveExpense': saveExpenseFromSheet(el.getAttribute('data-id')); break;
