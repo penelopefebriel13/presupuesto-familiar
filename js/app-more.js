@@ -818,7 +818,8 @@ function openRecordPicker() {
     '<button class="row" data-act="openIncome"><span class="ricon">💰</span><span class="rmain"><span class="rtitle">Ingreso</span><span class="rsub">Lo que entra: sueldo, intereses de una inversión, cobros…</span></span></button>' +
     '<button class="row" data-act="openTransfer"><span class="ricon">⇄</span><span class="rmain"><span class="rtitle">Transferencia o pago</span><span class="rsub">Mover entre tus cuentas o pagar una TC, préstamo o deuda</span></span></button>' +
     '</div>';
-  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cancelar</button></div>';
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cancelar</button>' +
+    '<button class="btn" data-act="goTransfer">Ver pagos y transferencias</button></div>';
   openSheet(html);
 }
 

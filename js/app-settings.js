@@ -277,7 +277,7 @@ document.addEventListener('click', function (ev) {
     case 'forceUpdate': hardUpdate(); break;
     case 'fxRefresh': refreshFxRates(true); break;
     case 'openTransfer': openTransferSheet(); break;
-    case 'goTransfer': UI.view = 'transferencias'; render(); break;
+    case 'goTransfer': closeSheet(); UI.view = 'transferencias'; render(); break;
     case 'payLoan': {
       const lid = el.getAttribute('data-id');
       const l = loanById(lid);
