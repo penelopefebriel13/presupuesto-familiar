@@ -128,7 +128,39 @@ function openLoan(id) {
   go('prestamo');
 }
 
+/* cuántas cuotas están cubiertas por los pagos registrados a este préstamo */
+function loanPaymentCount(l, acc) {
+  return (S.transfers || []).filter(t => {
+    if (!t) return false;
+    if (t.loanApply === 'capital') return false;
+    if (!(t.kind === 'loanpay' || t.kind === 'prestamo')) return false;
+    return t.loanId === l.id || (acc && t.toId === acc.id);
+  }).length;
+}
+/* la cuota se marca sola: si hay pagos registrados al préstamo, se marcan las cuotas correspondientes */
+function reconcileLoanPaid() {
+  let changed = false;
+  (S.loans || []).forEach(l => {
+    const acc = accForLoan(l.id);
+    const nP = loanPaymentCount(l, acc);
+    if (!nP) return;
+    const sum = PFFin.loanSummary(l, todayISO());
+    if (nP > sum.paidCount) {
+      l.paidCount = Math.min(nP, (sum.rows || []).length || nP);
+      changed = true;
+    }
+    (S.transfers || []).forEach(t => {
+      if (t && (t.loanId === l.id || (acc && t.toId === acc.id)) && (t.kind === 'loanpay' || t.kind === 'prestamo') && t.loanApply !== 'capital' && !t.loanPaid) {
+        t.loanPaid = true; t.loanId = l.id; t.loanApply = 'cuota'; changed = true;
+      }
+    });
+  });
+  if (changed && !window.__applying && !window.__pfNoTouch) { try { saveState(); } catch (e) { } }
+  return changed;
+}
+
 function viewPrestamo() {
+  try { reconcileLoanPaid(); } catch (e) { }
   const l = loanById(UI.loanId);
   if (!l) return vhead('Préstamo', { back: true }) + '<div class="vbody"><div class="card">No se encontró el préstamo.</div></div>';
   const today = todayISO();

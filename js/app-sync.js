@@ -157,6 +157,7 @@ function applyRemoteState(rs) {
     window.__pfNoTouch = false;
     _applying = false;
   }
+  try { if (typeof reconcileLoanPaid === 'function') reconcileLoanPaid(); } catch (e) { }
   if (typeof render === 'function') render();
 }
 
