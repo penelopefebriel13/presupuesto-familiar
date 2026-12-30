@@ -92,7 +92,16 @@ function openTransferSheet(preset) {
     toast(kind === 'transfer' ? 'Agrega al menos dos cuentas en la pestaña Cuentas' : 'Primero agrega la tarjeta, préstamo o deuda en Cuentas');
     return;
   }
-  let fromId = froms.some(a => a.id === p.fromId) ? p.fromId : froms[0].id;
+  let fromId = froms.some(a => a.id === p.fromId) ? p.fromId : null;
+  if (!fromId) {
+    const lastF = S.settings && S.settings.lastPayFrom;
+    if (lastF && froms.some(a => a.id === lastF)) fromId = lastF;
+    else {
+      const sinEfect = froms.filter(a => a.type !== 'efectivo');
+      const ahorro = sinEfect.filter(a => a.type === 'ahorro' || a.type === 'corriente');
+      fromId = ((ahorro.length ? ahorro : (sinEfect.length ? sinEfect : froms))[0] || froms[0]).id;
+    }
+  }
   let toId = tos.some(a => a.id === p.toId) ? p.toId : tos[0].id;
   if (fromId === toId) {
     const alt = tos.find(a => a.id !== fromId);
@@ -258,6 +267,7 @@ function saveTransferFromSheet() {
   };
   S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
   S.transfers.push(rec);
+  if (from && from.id) S.settings.lastPayFrom = from.id;
   saveState();
   closeSheet();
   UI.month = monthKey(rec.date);
@@ -292,6 +302,54 @@ function openTransferDetail(id) {
     (t.kind === 'ajuste' ? ((Number(t.delta) || 0) > 0 ? '+' : '−') : '') + money(t.amount, 2, t.cur) + '</div>' +
     '<div class="small" style="margin-top:4px">' + esc(t.kind === 'ajuste' ? ((from ? from.name : '—') + ' · ajuste de saldo' + ((Number(t.delta) || 0) < 0 ? ' (bajó)' : ' (subió)')) : ((from ? from.name : '—') + ' → ' + (to ? to.name : '—'))) + '</div>' +
     (t.note ? '<div class="small" style="margin-top:2px">' + esc(t.note) + '</div>' : '') + '</div>';
+  // asiento contable: qué cuenta sale (crédito) y qué deuda o cuenta entra (débito)
+  if (t.kind !== 'ajuste') {
+    const legs = [];
+    const apical = (t.applied || []).filter(ap => ap && accById(ap.accId));
+    apical.forEach(ap => {
+      const a = accById(ap.accId);
+      if (a.type === 'credito') {
+        const bal = accBalances(a); const after = Number(bal[ap.cur]) || 0; const before = round2(after - ap.delta);
+        legs.push({ rol: 'Débito', que: 'Baja la deuda de ' + a.name, acc: a, cur: ap.cur, delta: ap.delta, before: before, after: after });
+      } else if (a.type === 'prestamo') {
+        const after = accBalance(a); const before = round2(after - ap.delta);
+        legs.push({ rol: 'Débito', que: 'Baja la deuda de ' + a.name, acc: a, cur: baseCur(), delta: ap.delta, before: before, after: after });
+      } else if (ap.delta < 0) {
+        const after = accBalance(a); const before = round2(after - ap.delta);
+        legs.push({ rol: 'Crédito', que: 'Sale de ' + a.name, acc: a, cur: baseCur(), delta: ap.delta, before: before, after: after });
+      } else {
+        const after = accBalance(a); const before = round2(after - ap.delta);
+        legs.push({ rol: 'Débito', que: 'Entra en ' + a.name, acc: a, cur: baseCur(), delta: ap.delta, before: before, after: after });
+      }
+    });
+    // préstamo con tabla: la cuota se marca en la tabla (no toca un saldo guardado)
+    const toAcc = accById(t.toId);
+    if (toAcc && toAcc.type === 'prestamo' && toAcc.loanId && typeof loanById === 'function' && !apical.some(x => x.accId === toAcc.id)) {
+      const lD = loanById(toAcc.loanId);
+      if (lD) {
+        const sumL = PFFin.loanSummary(lD, todayISO());
+        const filasL = sumL.rows || [];
+        const idxL = Math.min(Math.max((sumL.paidCount || 0) - 1, 0), Math.max(filasL.length - 1, 0));
+        const fila = filasL[idxL];
+        if (fila) {
+          legs.push({ rol: 'Débito', que: 'Baja la deuda de ' + toAcc.name, acc: toAcc, cur: baseCur(), delta: -round2(fila.principal), before: round2(fila.opening), after: round2(fila.balance),
+            nota: 'De los ' + money(t.amount, 2, t.cur) + ' pagados: ' + money(fila.principal, 2) + ' a capital y ' + money(fila.interest + (fila.insurance || 0), 2) + ' de intereses' + ((fila.insurance || 0) > 0 ? ' y seguro' : '') + '.' });
+        } else {
+          const saldoHoy = round2(sumL.saldo);
+          legs.push({ rol: 'Débito', que: 'Baja la deuda de ' + toAcc.name, acc: toAcc, cur: baseCur(), delta: -round2(t.amount), before: round2(saldoHoy + Number(t.amountBase || t.amount)), after: saldoHoy });
+        }
+      }
+    }
+    if (legs.length) {
+      html += '<div class="section-title" style="margin-top:14px"><h2>Asiento del pago</h2></div><div class="card tight">' +
+        legs.map(lg => '<div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:6px 0">' +
+          '<div style="min-width:0"><div style="font-weight:600;font-size:13px">' + esc(lg.rol + ' · ' + lg.que) + '</div>' +
+          '<div class="small">Saldo ' + money(lg.before, 2, lg.cur) + ' → ' + money(lg.after, 2, lg.cur) + '</div>' +
+          (lg.nota ? '<div class="small">' + esc(lg.nota) + '</div>' : '') + '</div>' +
+          '<div style="font-weight:700;white-space:nowrap">' + (lg.delta > 0 ? '+' : '−') + money(Math.abs(lg.delta), 2, lg.cur) + '</div></div>').join('') +
+        '</div><p class="small" style="margin:6px 2px 0">Doble registro: lo que sale de una cuenta entra (baja la deuda) en la otra. Si el saldo no es el que esperabas, revisa la cuenta de origen del pago.</p>';
+    }
+  }
   html += '<div class="btn-row sheet-foot"><button class="btn danger" data-act="deleteTransfer" data-id="' + t.id + '">Eliminar</button>' +
     '<button class="btn" data-act="closeSheet">Cerrar</button></div>';
   openSheet(html);
@@ -447,6 +505,7 @@ function createRecurringTransfer(r, dateISO) {
     S.transfers.push(rec);
     last = rec;
   });
+  if (from && from.id && S.settings) S.settings.lastPayFrom = from.id;
   return last;
 }
 
