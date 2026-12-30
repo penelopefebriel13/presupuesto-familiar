@@ -69,15 +69,28 @@ function cashOpeningOf(a) {
   if (typeof a.openingBalance === 'number') return a.openingBalance;
   return Number(a.balance) || 0;
 }
+/* lo que el modelo viejo ya había descontado (solo las patas aplicadas) */
+function legacyCashMovesSum(accId) {
+  let sum = 0;
+  (S.expenses || []).forEach(e => { if (e && e.accId === accId) sum -= (Number(e.amountBase !== undefined ? e.amountBase : e.amount) || 0); });
+  (S.incomes || []).forEach(i => { if (i && i.accId === accId && i.sumToBalance !== false) sum += (Number(i.amountBase !== undefined ? i.amountBase : i.amount) || 0); });
+  (S.transfers || []).forEach(t => { ((t && t.applied) || []).forEach(ap => { if (ap && ap.accId === accId) sum += (Number(ap.delta) || 0); }); });
+  return round2(sum);
+}
 function migrateCashOpening() {
-  if (!S || !S.settings || S.settings.migCash61) return;
+  if (!S || !S.settings || S.settings.migCash62) return;
   (S.accounts || []).forEach(a => {
-    if (isCashAcc(a) && typeof a.openingBalance !== 'number') {
-      a.openingBalance = round2((Number(a.balance) || 0) - cashMovesSum(a.id));
-      a.balTs = Date.now();
+    if (!isCashAcc(a)) return;
+    if (typeof a.openingBalance === 'number') {
+      // si el saldo inicial lo calculó la migración anterior (inicial = balance − todos los movimientos), recalcularlo
+      // con la fórmula que reproduce el modelo viejo (solo gastos, ingresos y patas aplicadas)
+      const prev = round2((Number(a.balance) || 0) - cashMovesSum(a.id));
+      if (Math.abs(prev - a.openingBalance) > 0.005) return;   // ya lo ajustó la persona: no tocarlo
     }
+    a.openingBalance = round2((Number(a.balance) || 0) - legacyCashMovesSum(a.id));
+    a.balTs = Date.now();
   });
-  S.settings.migCash61 = true;
+  S.settings.migCash62 = true;
   try { saveState(); } catch (e) { }
 }
 
@@ -246,42 +259,33 @@ function accRowHtml(a) {
 /* ---------- gastos de una cuenta/tarjeta, desplegables desde Cuentas ---------- */
 function accExpensesHtml(a) {
   const k = UI.month || monthKey(todayISO());
-  const todos = (S.expenses || []).filter(e => e.accId === a.id);
-  const delMes = todos.filter(e => String(e.date || '').slice(0, 7) === k).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : (y.createdAt || 0) - (x.createdAt || 0)));
+  const todos = allMoves().filter(m => m && m.accId === a.id);
+  const delMes = todos.filter(m => String(m.date || '').slice(0, 7) === k).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : (y.createdAt || 0) - (x.createdAt || 0)));
   const tot = {};
-  delMes.forEach(e => { const c = e.currency || baseCur(); tot[c] = round2((tot[c] || 0) + (Number(e.amount) || 0)); });
+  delMes.forEach(m => { const c = m.currency || baseCur(); tot[c] = round2((tot[c] || 0) + (Number(m.amount) || 0)); });
   const mesNom = MONTHS[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(0, 4);
   let h = '<div class="acc-exp">';
   h += '<div class="acc-exp-head"><button class="icon-btn" data-act="accExpMonth" data-id="' + a.id + '" data-d="-1" aria-label="Mes anterior">‹</button>' +
-    '<span class="small" style="font-weight:700">' + esc(mesNom) + ' · ' + delMes.length + ' gasto' + (delMes.length === 1 ? '' : 's') + '</span>' +
+    '<span class="small" style="font-weight:700">' + esc(mesNom) + ' · ' + delMes.length + ' movimiento' + (delMes.length === 1 ? '' : 's') + '</span>' +
     '<button class="icon-btn" data-act="accExpMonth" data-id="' + a.id + '" data-d="1" aria-label="Mes siguiente">›</button>' +
     '<b style="margin-left:auto">' + esc(Object.keys(tot).filter(c => tot[c]).map(c => money(tot[c], 2, c)).join(' · ') || money(0, 2)) + '</b></div>';
   if (!delMes.length) {
-    h += '<div class="small" style="margin-top:6px">Sin gastos registrados con esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en ' + esc(mesNom) + '.' + (todos.length ? ' (Tiene ' + todos.length + ' en total.)' : '') + '</div>';
+    h += '<div class="small" style="margin-top:6px">Sin movimientos registrados con esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en ' + esc(mesNom) + '.' + (todos.length ? ' (Tiene ' + todos.length + ' en total.)' : '') + '</div>';
   } else {
-    h += '<div class="rows" style="margin-top:6px">' + delMes.slice(0, 30).map(e =>
-      '<button class="row" data-act="openExpense" data-id="' + e.id + '"><span class="ricon">' + catEmoji(e.catId) + '</span>' +
-      '<span class="rmain"><span class="rtitle">' + esc(e.desc || 'Gasto') + '</span><span class="rsub">' + esc(fmtDay(e.date) + ' · ' + catName(e.catId)) + '</span></span>' +
-      '<span class="ramt">' + money(e.amount, 2, e.currency || baseCur()) + '</span></button>').join('') + '</div>';
-    if (delMes.length > 30) h += '<div class="small" style="margin-top:4px">… y ' + (delMes.length - 30) + ' más en ' + esc(mesNom) + '</div>';
-  }
-  // pagos y transferencias de esta cuenta en el mes (para ver que sí salen de aquí y poder corregir el origen)
-  const trTodos = (S.transfers || []).filter(t => t && (t.fromId === a.id || t.toId === a.id));
-  const trMes = trTodos.filter(t => String(t.date || '').slice(0, 7) === k).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : (y.createdAt || 0) - (x.createdAt || 0)));
-  if (trMes.length) {
-    h += '<div class="small" style="margin-top:10px;font-weight:700">Pagos y transferencias · ' + trMes.length + '</div>';
-    h += '<div class="rows" style="margin-top:4px">' + trMes.slice(0, 12).map(t => {
-      const meta = (typeof TR_META !== 'undefined' && TR_META[t.kind]) || { i: '⇄', n: 'Transferencia' };
-      const otra = accById(t.fromId === a.id ? t.toId : t.fromId);
-      const sale = t.fromId === a.id;
-      return '<button class="row" data-act="openTransferRow" data-id="' + t.id + '"><span class="ricon">' + meta.i + '</span>' +
-        '<span class="rmain"><span class="rtitle">' + esc(meta.n + ' · ' + (sale ? 'sale → ' + (otra ? otra.name : '—') : 'de ' + (otra ? otra.name : '—'))) + '</span>' +
-        '<span class="rsub">' + esc(fmtDay(t.date) + (t.note ? ' · ' + t.note : '')) + '</span></span>' +
-        '<span class="ramt">' + (sale ? '−' : '−') + money(t.amount, 2, t.cur) + '</span></button>';
+    h += '<div class="rows" style="margin-top:6px">' + delMes.slice(0, 40).map(m => {
+      if (m.__tr) {
+        const to = accById(m._tr ? m._tr.toId : null);
+        return '<button class="row" data-act="openTransferRow" data-id="' + m.id + '"><span class="ricon">' + catEmoji('__tr') + '</span>' +
+          '<span class="rmain"><span class="rtitle">' + esc(m.desc) + '</span><span class="rsub">' + esc(fmtDay(m.date) + ' · ' + (to ? to.name : '') + (m.note ? ' · ' + m.note : '')) + '</span></span>' +
+          '<span class="ramt">' + money(m.amount, 2, m.currency || baseCur()) + '</span></button>';
+      }
+      return '<button class="row" data-act="openExpense" data-id="' + m.id + '"><span class="ricon">' + catEmoji(m.catId) + '</span>' +
+        '<span class="rmain"><span class="rtitle">' + esc(m.desc || 'Gasto') + '</span><span class="rsub">' + esc(fmtDay(m.date) + ' · ' + catName(m.catId)) + '</span></span>' +
+        '<span class="ramt">' + money(m.amount, 2, m.currency || baseCur()) + '</span></button>';
     }).join('') + '</div>';
-    if (trMes.length > 12) h += '<div class="small" style="margin-top:4px">… y ' + (trMes.length - 12) + ' más</div>';
+    if (delMes.length > 40) h += '<div class="small" style="margin-top:4px">… y ' + (delMes.length - 40) + ' más en ' + esc(mesNom) + '</div>';
   }
-  h += '<div class="btn-row" style="margin-top:8px"><button class="btn sm block" data-act="accExpAll" data-id="' + a.id + '">Ver todos los gastos de esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en Gastos</button></div>';
+  h += '<div class="btn-row" style="margin-top:8px"><button class="btn sm block" data-act="accExpAll" data-id="' + a.id + '">Ver todos los movimientos de esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en Gastos</button></div>';
   h += '</div>';
   return h;
 }
