@@ -708,7 +708,7 @@ function deleteAcc(id) {
   if (n > 0) { toast('No se puede eliminar: tiene ' + n + ' gasto' + (n === 1 ? '' : 's') + ' asociado' + (n === 1 ? '' : 's')); return; }
   const extra = a.loanId ? ' La tabla de amortización se conserva en Cuentas.' : '';
   if (!confirm('¿Eliminar «' + a.name + '»?' + extra)) return;
-  S.accounts = S.accounts.filter(x => x.id !== id);
+  markTomb(id); S.accounts = S.accounts.filter(x => x.id !== id);
   if (S.settings.apCardId === id) S.settings.apCardId = null;
   if (S.settings.apLastCardId === id) S.settings.apLastCardId = null;
   saveState();

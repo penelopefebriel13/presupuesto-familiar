@@ -275,7 +275,7 @@ function deleteTransfer(id) {
     const l = loanById(t.loanId);
     if (l) l.paidCount = Math.max(0, Math.round(Number(l.paidCount) || 0) - 1);
   }
-  S.transfers = S.transfers.filter(x => x.id !== id);
+  markTomb(id); S.transfers = S.transfers.filter(x => x.id !== id);
   saveState();
   closeSheet();
   render();
@@ -699,7 +699,7 @@ function deleteRecurring(id) {
   const r = (S.recurring || []).find(x => x.id === id);
   if (!r) return;
   if (!confirm('¿Eliminar el gasto fijo «' + r.name + '»? Los gastos ya registrados se quedan.')) return;
-  S.recurring = S.recurring.filter(x => x.id !== id);
+  markTomb(id); S.recurring = S.recurring.filter(x => x.id !== id);
   saveState();
   closeSheet();
   render();
@@ -818,7 +818,7 @@ function deleteIncome(id) {
   const inc = (S.incomes || []).find(x => x.id === id);
   if (!confirm('¿Eliminar este ingreso?' + (inc && inc.applied && inc.applied.length ? ' Se descontará de la cuenta.' : ''))) return;
   if (inc && Array.isArray(inc.applied)) inc.applied.forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
-  S.incomes = (S.incomes || []).filter(x => x.id !== id);
+  markTomb(id); S.incomes = (S.incomes || []).filter(x => x.id !== id);
   saveState();
   closeSheet();
   render();

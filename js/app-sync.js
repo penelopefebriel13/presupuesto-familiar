@@ -218,6 +218,15 @@ function mergeStates(local, remote) {
   mergeItems('transfers', fixRefs);
   mergeItems('recurring', fixRefs);
   mergeItems('loans', function (l) { if (l.accId && accRemap[l.accId]) l.accId = accRemap[l.accId]; });
+  // lápidas: lo que se eliminó en cualquier equipo no vuelve a aparecer
+  const tomb = {};
+  [local.tomb || {}, remote.tomb || {}].forEach(function (tm) { Object.keys(tm || {}).forEach(function (k) { tomb[k] = Math.max(tomb[k] || 0, Number(tm[k]) || 0); }); });
+  const cut = Date.now() - 180 * 24 * 3600 * 1000;
+  Object.keys(tomb).forEach(function (k) { if (tomb[k] < cut) delete tomb[k]; });
+  out.tomb = tomb;
+  ['accounts', 'expenses', 'loans', 'transfers', 'recurring', 'incomes', 'categories'].forEach(function (f) {
+    if (Array.isArray(out[f])) out[f] = out[f].filter(function (x) { return !(x && x.id && tomb[x.id]); });
+  });
   out.updatedAt = Date.now();
   return out;
 }
@@ -232,7 +241,7 @@ function payloadSig(st) {
   const o = {
     expenses: st.expenses || [], accounts: st.accounts || [], categories: st.categories || [],
     loans: st.loans || [], transfers: st.transfers || [], recurring: st.recurring || [],
-    incomes: st.incomes || [],
+    incomes: st.incomes || [], tomb: st.tomb || {},
     settings: Object.assign({}, st.settings || {}, { sync: null })
   };
   const s = JSON.stringify(o);

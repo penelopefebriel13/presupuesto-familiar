@@ -338,7 +338,7 @@ document.addEventListener('click', function (ev) {
     case 'exportFilteredCsv': exportFilteredCsv(); break;
     case 'apDismiss': apDismiss(); break;
     case 'apEdit': { const id = el.getAttribute('data-id'); apDismiss(); openExpenseSheet(id); break; }
-    case 'apUndo': { const id = el.getAttribute('data-id'); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
+    case 'apUndo': { const id = el.getAttribute('data-id'); markTomb(id); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
     case 'openLoanGo': closeSheet(); openLoan(el.getAttribute('data-id')); break;
     case 'acurtog': toggleAccCur(el.getAttribute('data-val')); break;
     case 'accSort': { S.settings.accSort = el.getAttribute('data-val') || 'default'; saveState(); render(); break; }

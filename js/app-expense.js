@@ -280,7 +280,7 @@ function deleteExpense(id) {
   const e = S.expenses.find(x => x.id === id);
   if (!e) return;
   if (!confirm('¿Eliminar «' + (e.desc || catName(e.catId)) + '» por ' + money(e.amount, 2, e.currency) + '?')) return;
-  S.expenses = S.expenses.filter(x => x.id !== id);
+  markTomb(id); S.expenses = S.expenses.filter(x => x.id !== id);
   saveState();
   closeSheet();
   render();
@@ -444,7 +444,7 @@ function deleteCat(id) {
   if (n === 0 && !confirm('¿Eliminar la categoría «' + c.name + '»?')) return;
   const other = S.categories.find(x => x.id !== id && x.name === 'Otros') || null;
   S.expenses.forEach(e => { if (e.catId === id) e.catId = other ? other.id : null; });
-  S.categories = S.categories.filter(x => x.id !== id);
+  markTomb(id); S.categories = S.categories.filter(x => x.id !== id);
   saveState();
   closeSheet();
   render();

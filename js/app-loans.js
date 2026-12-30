@@ -89,7 +89,7 @@ function deleteLoan(id) {
   const l = loanById(id);
   if (!l) return;
   if (!confirm('¿Eliminar «' + (l.name || 'Préstamo') + '» y su tabla de amortización?')) return;
-  S.loans = S.loans.filter(x => x.id !== id);
+  markTomb(id); S.loans = S.loans.filter(x => x.id !== id);
   removeLoanAccount(id);
   saveState(); closeSheet();
   UI.loanId = null;
