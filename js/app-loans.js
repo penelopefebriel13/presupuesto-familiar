@@ -147,6 +147,7 @@ function reconcileLoanPaid() {
     const sum = PFFin.loanSummary(l, todayISO());
     if (nP > sum.paidCount) {
       l.paidCount = Math.min(nP, (sum.rows || []).length || nP);
+      l.paidTs = Date.now();
       changed = true;
     }
     (S.transfers || []).forEach(t => {
@@ -403,6 +404,7 @@ function changePaid(delta) {
   const s = PFFin.loanSummary(l, todayISO());
   const nv = Math.max(0, Math.min(s.rows.length, s.paidCount + delta));
   l.paidCount = nv;
+  l.paidTs = Date.now();
   if (l.balanceOverride) l.balanceOverride.after = nv;   // el saldo real sigue siendo el de hoy
   saveState();
   render();

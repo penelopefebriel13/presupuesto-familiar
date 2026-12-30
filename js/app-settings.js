@@ -627,6 +627,7 @@ function hardUpdate() {
 function init() {
   try { if (typeof migratePrestamosLegacy === 'function') migratePrestamosLegacy(); } catch (e) { }
   try { if (typeof reconcileLoanPaid === 'function') reconcileLoanPaid(); } catch (e) { }
+  try { if (typeof repairTransfersLedger === 'function') repairTransfersLedger(); } catch (e) { }
   try { if (typeof runRecurring === 'function') runRecurring(); } catch (e) { }
   try { if (typeof autoFxOnOpen === 'function') autoFxOnOpen(); } catch (e) { }
   render();

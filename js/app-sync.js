@@ -219,6 +219,27 @@ function mergeStates(local, remote) {
   mergeItems('transfers', fixRefs);
   mergeItems('recurring', fixRefs);
   mergeItems('loans', function (l) { if (l.accId && accRemap[l.accId]) l.accId = accRemap[l.accId]; });
+  // el saldo de una cuenta lo gana el equipo que lo tocó más recientemente (balTs),
+  // y las cuotas pagadas del préstamo el que las cambió más recientemente (paidTs)
+  (function mergeByTs(field, tsField, copyKeys) {
+    const pairsB = {}; (Array.isArray(other[field]) ? other[field] : []).forEach(function (x) { if (x && x.id) pairsB[x.id] = x; });
+    (Array.isArray(out[field]) ? out[field] : []).forEach(function (b) {
+      const o2 = pairsB[b.id];
+      if (!o2) return;
+      if ((Number(o2[tsField]) || 0) > (Number(b[tsField]) || 0)) {
+        copyKeys.forEach(function (k) { if (o2[k] !== undefined) b[k] = JSON.parse(JSON.stringify(o2[k])); });
+        b[tsField] = o2[tsField];
+      }
+    });
+  })('accounts', 'balTs', ['balance', 'balances']);
+  (function mergeLoanTs() {
+    const pairsL = {}; (Array.isArray(other.loans) ? other.loans : []).forEach(function (x) { if (x && x.id) pairsL[x.id] = x; });
+    (Array.isArray(out.loans) ? out.loans : []).forEach(function (b) {
+      const o2 = pairsL[b.id];
+      if (!o2) return;
+      if ((Number(o2.paidTs) || 0) > (Number(b.paidTs) || 0)) { b.paidCount = o2.paidCount; b.paidTs = o2.paidTs; }
+    });
+  })();
   // lápidas: lo que se eliminó en cualquier equipo no vuelve a aparecer
   const tomb = {};
   [local.tomb || {}, remote.tomb || {}].forEach(function (tm) { Object.keys(tm || {}).forEach(function (k) { tomb[k] = Math.max(tomb[k] || 0, Number(tm[k]) || 0); }); });

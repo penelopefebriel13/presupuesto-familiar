@@ -18,12 +18,14 @@ function accBalanceDelta(a, cur, delta) {
     const before = Number(a.balances[c]) || 0;
     const after = Math.max(0, round2(before + delta));
     a.balances[c] = after;
+    a.balTs = Date.now();
     recalcCreditBalance(a);
     return { accId: a.id, cur: c, delta: round2(after - before) };
   }
   const before = Number(a.balance) || 0;
   const after = round2(before + delta);
   a.balance = after;
+  a.balTs = Date.now();
   return { accId: a.id, cur: baseCur(), delta: round2(after - before) };
 }
 
@@ -42,7 +44,7 @@ function migratePrestamosLegacy() {
       if (l) {
         const sL = PFFin.loanSummary(l, todayISO());
         const totL = (sL.rows || []).length || 9999;
-        if ((sL.paidCount || 0) < totL) { l.paidCount = Math.min((sL.paidCount || 0) + 1, totL); t.loanPaid = true; t.loanId = l.id; t.loanApply = 'cuota'; }
+        if ((sL.paidCount || 0) < totL) { l.paidCount = Math.min((sL.paidCount || 0) + 1, totL); l.paidTs = Date.now(); t.loanPaid = true; t.loanId = l.id; t.loanApply = 'cuota'; }
       }
     }
   });
@@ -255,7 +257,7 @@ function saveTransferFromSheet() {
     if (lP) {
       const sP = PFFin.loanSummary(lP, todayISO());
       const totP = (sP.rows || []).length || 9999;
-      if ((sP.paidCount || 0) < totP) { lP.paidCount = Math.min((sP.paidCount || 0) + 1, totP); avanzoPrest = true; }
+      if ((sP.paidCount || 0) < totP) { lP.paidCount = Math.min((sP.paidCount || 0) + 1, totP); lP.paidTs = Date.now(); avanzoPrest = true; }
     }
   }
   const rec = {
@@ -283,7 +285,7 @@ function deleteTransfer(id) {
   (t.applied || []).forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
   if (t.loanPaid && t.loanId && typeof loanById === 'function') {
     const l = loanById(t.loanId);
-    if (l) l.paidCount = Math.max(0, Math.round(Number(l.paidCount) || 0) - 1);
+    if (l) { l.paidCount = Math.max(0, Math.round(Number(l.paidCount) || 0) - 1); l.paidTs = Date.now(); }
   }
   markTomb(id); S.transfers = S.transfers.filter(x => x.id !== id);
   saveState();
@@ -292,12 +294,11 @@ function deleteTransfer(id) {
   toast('Eliminada: los saldos volvieron atrás');
 }
 
-/* cambia la cuenta de origen de un pago ya registrado y reasienta los saldos */
-function changeTransferFrom(id, newFromId) {
-  const t = (S.transfers || []).find(x => x.id === id);
+/* reconstruye las patas de un pago (applied) según su origen y destino, sobre los saldos actuales */
+function rebuildTransferApplied(t, newFromId) {
   if (!t || t.kind === 'ajuste' || !t.toId) return false;
-  const from = accById(newFromId);
-  if (!from || newFromId === t.fromId) return false;
+  const from = accById(newFromId || t.fromId);
+  if (!from) return false;
   (t.applied || []).forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
   const amount = Number(t.amount) || 0;
   const cur = t.cur || baseCur();
@@ -309,13 +310,43 @@ function changeTransferFrom(id, newFromId) {
   const to = accById(t.toId);
   if (to) {
     if (to.type === 'credito') push(to, cur, -amount);
-    else if (to.type === 'prestamo' && to.loanId) { /* lo lleva la tabla de amortización */ }
+    else if (to.type === 'prestamo' && to.loanId) { /* lo lleva la tabla */ }
     else if (to.type === 'prestamo' || to.type === 'deuda') push(to, baseCur(), -amountBase);
     else push(to, baseCur(), +amountBase);
   }
   t.fromId = from.id;
   t.amountBase = amountBase;
   t.applied = applied;
+  return true;
+}
+
+/* arregla los pagos ya registrados que quedaron sin restar (o restando a la cuenta equivocada) */
+function repairTransfersLedger() {
+  if (!S || !S.settings || S.settings.repLedger56) return;
+  let n = 0;
+  (S.transfers || []).forEach(t => {
+    if (!t || t.kind === 'ajuste' || !t.toId) return;
+    const from = accById(t.fromId), to = accById(t.toId);
+    if (!from || !to) return;
+    // solo los pagos a tarjeta, préstamo o deuda (los demás traspasos no se tocan)
+    if (!(t.kind === 'ccpay' || t.kind === 'loanpay' || t.kind === 'debtpay' || t.kind === 'prestamo')) return;
+    const tieneSalida = (t.applied || []).some(ap => ap && ap.accId === from.id);
+    const faltaSalida = !tieneSalida;
+    const faltaDestino = !(to.type === 'prestamo' && to.loanId) && !(t.applied || []).some(ap => ap && ap.accId === to.id);
+    if (faltaSalida || faltaDestino) { if (rebuildTransferApplied(t)) n++; }
+  });
+  S.settings.repLedger56 = true;
+  if (n) { try { saveState(); toast(n + ' pago' + (n === 1 ? '' : 's') + ' aplicado' + (n === 1 ? '' : 's') + ' a los saldos'); } catch (e) { } }
+  return n;
+}
+
+/* cambia la cuenta de origen de un pago ya registrado y reasienta los saldos */
+function changeTransferFrom(id, newFromId) {
+  const t = (S.transfers || []).find(x => x.id === id);
+  if (!t || t.kind === 'ajuste' || !t.toId) return false;
+  const from = accById(newFromId);
+  if (!from || newFromId === t.fromId) return false;
+  if (!rebuildTransferApplied(t, newFromId)) return false;
   if (S.settings) S.settings.lastPayFrom = from.id;
   saveState();
   return true;
@@ -528,7 +559,7 @@ function createRecurringTransfer(r, dateISO) {
       if (l) {
         const sL = PFFin.loanSummary(l, todayISO());
         const totL = (sL.rows || []).length || 9999;
-        if ((sL.paidCount || 0) < totL) { l.paidCount = Math.min((sL.paidCount || 0) + 1, totL); avanzoPrestamo = true; }
+        if ((sL.paidCount || 0) < totL) { l.paidCount = Math.min((sL.paidCount || 0) + 1, totL); l.paidTs = Date.now(); avanzoPrestamo = true; }
       }
     }
     else if (to.type === 'prestamo' || to.type === 'deuda') push(to, baseCur(), -amountBase);
@@ -1182,7 +1213,7 @@ function markDueDoneDo(ref, mode, fechaISO) {
     }
     const s = PFFin.loanSummary(l, todayISO());
     const total = (s.rows || []).length || 9999;
-    l.paidCount = Math.min((s.paidCount || 0) + 1, total);
+    l.paidCount = Math.min((s.paidCount || 0) + 1, total); l.paidTs = Date.now();
     saveState(); render(); closeSheet();
     toast('Cuota de «' + (l.name || 'préstamo') + '» marcada como pagada');
     return;
