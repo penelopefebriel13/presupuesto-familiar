@@ -17,6 +17,7 @@ function viewAjustes() {
     '<button class="row" data-act="go" data-view="applepay"><span class="ricon">📲</span><span class="rmain"><span class="rtitle">Apple Pay</span><span class="rsub">Registro automático al pagar con el iPhone</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="go" data-view="respaldo"><span class="ricon">💾</span><span class="rmain"><span class="rtitle">Respaldo y datos</span><span class="rsub">' + total + ' gasto' + (total === 1 ? '' : 's') + ' · ' + S.loans.length + ' préstamo' + (S.loans.length === 1 ? '' : 's') + '</span></span><span style="color:var(--muted)">›</span></button>' +
     '<button class="row" data-act="forceUpdate"><span class="ricon">🔄</span><span class="rmain"><span class="rtitle">Actualizar la app</span><span class="rsub">Descargar la última versión publicada (' + esc(BUILD) + ')</span></span><span style="color:var(--muted)">›</span></button>' +
+    '<button class="row" data-act="diagOpen"><span class="ricon">🩺</span><span class="rmain"><span class="rtitle">Diagnóstico y reparar saldos</span><span class="rsub">Ver qué versión corre y reaplicar los pagos a las cuentas</span></span><span style="color:var(--muted)">›</span></button>' +
     '</div>';
 
   html += '<div class="card" style="margin-top:12px"><div class="flabel">Moneda base</div>' +
@@ -274,6 +275,8 @@ document.addEventListener('click', function (ev) {
   const act = el.getAttribute('data-act');
   switch (act) {
     case 'tab': case 'go': go(el.getAttribute('data-view')); break;
+    case 'diagOpen': openDiagSheet(); break;
+    case 'repairLedgerForce': repairLedgerForce(); break;
     case 'forceUpdate': hardUpdate(); break;
     case 'fxRefresh': refreshFxRates(true); break;
     case 'openTransfer': openTransferSheet(); break;
@@ -622,6 +625,44 @@ function hardUpdate() {
       setTimeout(done, 2500);
     } else done();
   } catch (e) { done(); }
+}
+
+function diagText() {
+  const L = [];
+  L.push('Versión: ' + BUILD);
+  try { L.push('Service worker: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'activo' : 'no')); } catch (e) { }
+  L.push('Transferencias: ' + (S.transfers || []).length + ' · gastos: ' + (S.expenses || []).length + ' · ingresos: ' + (S.incomes || []).length + ' · fijos: ' + (S.recurring || []).length);
+  L.push('Cuentas:');
+  (S.accounts || []).forEach(a => { L.push(' · ' + a.name + ' [' + a.type + '] saldo ' + accBalance(a) + (a.balTs ? ' (balTs ' + a.balTs + ')' : '')); });
+  L.push('Préstamos:');
+  (S.loans || []).forEach(l => { const sm = PFFin.loanSummary(l, todayISO()); L.push(' · ' + (l.name || '') + ' cuota ' + sm.paidCount + '/' + (sm.rows || []).length + ' saldo ' + sm.saldo + (l.paidTs ? ' (paidTs ' + l.paidTs + ')' : '') + (l.paidCount !== undefined ? ' paidCount=' + l.paidCount : ' sin paidCount')); });
+  L.push('Últimos pagos/transferencias:');
+  (S.transfers || []).slice(-6).reverse().forEach(t => {
+    const f = accById(t.fromId), to = accById(t.toId);
+    L.push(' · ' + t.date + ' ' + t.kind + ' ' + (f ? f.name : t.fromId) + ' → ' + (to ? to.name : t.toId) + ' ' + t.cur + ' ' + t.amount + ' patas: ' + (t.applied || []).map(ap => { const a = accById(ap.accId); return (a ? a.name.slice(0, 14) : '?' + ap.accId) + ' ' + ap.delta; }).join(', '));
+  });
+  L.push('Banderas: repLedger56=' + S.settings.repLedger56 + ' migPrest50=' + S.settings.migPrest50 + ' lastPayFrom=' + S.settings.lastPayFrom);
+  return L.join('\n');
+}
+function openDiagSheet() {
+  let html = sheetHead('Diagnóstico de saldos', 'Copia el texto si necesitas ayuda');
+  html += '<pre id="diagTxt" style="white-space:pre-wrap;font-size:11px;line-height:1.45;max-height:46vh;overflow:auto;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px">' + esc(diagText()) + '</pre>';
+  html += '<div class="btn-row" style="margin-top:10px"><button class="btn primary block" data-act="repairLedgerForce">Reaplicar TODOS los pagos a los saldos</button></div>';
+  html += '<p class="small" style="margin:6px 2px 0">Reaplica cada pago a tarjeta, préstamo o deuda: lo quita de donde se había restado y lo resta de su cuenta de origen (y baja la deuda). Si un pago tiene mal la cuenta de origen, cámbiala en el detalle del pago.</p>';
+  html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cerrar</button></div>';
+  openSheet(html);
+}
+function repairLedgerForce() {
+  let n = 0;
+  (S.transfers || []).forEach(t => {
+    if (!t || t.kind === 'ajuste' || !t.toId || !t.fromId) return;
+    if (!(t.kind === 'ccpay' || t.kind === 'loanpay' || t.kind === 'debtpay' || t.kind === 'prestamo' || t.kind === 'transfer')) return;
+    if (rebuildTransferApplied(t)) n++;
+  });
+  try { if (typeof reconcileLoanPaid === 'function') reconcileLoanPaid(); } catch (e) { }
+  saveState(); render();
+  openDiagSheet();
+  toast(n + ' pago' + (n === 1 ? '' : 's') + ' reaplicado' + (n === 1 ? '' : 's') + ' a los saldos');
 }
 
 function init() {
