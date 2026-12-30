@@ -198,7 +198,8 @@ function viewPrestamo() {
 
   // pagos registrados hacia este préstamo (para verlos y poder eliminarlos)
   const accPrest = accForLoan(l.id);
-  const pagosL = (S.transfers || []).filter(t => accPrest && t.toId === accPrest.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
+  html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="payLoan" data-id="' + l.id + '">＋ Registrar un pago de este préstamo</button></div>';
+  const pagosL = (S.transfers || []).filter(t => (accPrest && t.toId === accPrest.id) || t.loanId === l.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
   if (pagosL.length) {
     html += '<div class="section-title"><h2>Pagos registrados</h2><span class="small">' + pagosL.length + '</span></div><div class="rows">';
     pagosL.slice(0, 12).forEach(t => {

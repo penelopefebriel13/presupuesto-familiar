@@ -206,10 +206,20 @@ function saveTransferFromSheet() {
     push(to, baseCur(), +amountBase);
   }
 
+  let avanzoPrest = false;
+  if (to.type === 'prestamo' && to.loanId && (f.kind === 'loanpay' || f.kind === 'transfer' || f.kind === 'prestamo')) {
+    const lP = loanById(to.loanId);
+    if (lP) {
+      const sP = PFFin.loanSummary(lP, todayISO());
+      const totP = (sP.rows || []).length || 9999;
+      if ((sP.paidCount || 0) < totP) { lP.paidCount = Math.min((sP.paidCount || 0) + 1, totP); avanzoPrest = true; }
+    }
+  }
   const rec = {
     id: uid(), date: f.date || todayISO(), kind: f.kind, fromId: from.id, toId: to.id,
     amount: round2(amount), cur: cur, amountBase: amountBase, note: (f.note || '').trim(),
-    applied: applied, createdAt: Date.now()
+    applied: applied, createdAt: Date.now(),
+    loanId: (to.type === 'prestamo' && to.loanId) ? to.loanId : null, loanPaid: avanzoPrest
   };
   S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
   S.transfers.push(rec);

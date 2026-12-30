@@ -277,6 +277,17 @@ document.addEventListener('click', function (ev) {
     case 'forceUpdate': hardUpdate(); break;
     case 'fxRefresh': refreshFxRates(true); break;
     case 'openTransfer': openTransferSheet(); break;
+    case 'goTransfer': UI.view = 'transferencias'; render(); break;
+    case 'payLoan': {
+      const lid = el.getAttribute('data-id');
+      const l = loanById(lid);
+      const accL = l ? accForLoan(l.id) : null;
+      if (!l || !accL) { toast('Ese préstamo no tiene cuenta vinculada'); break; }
+      const sL2 = PFFin.loanSummary(l, todayISO());
+      const cuota = sL2.nextRow ? sL2.nextRow.cuota : sL2.cuotaInicial;
+      openTransferSheet({ kind: 'loanpay', toId: accL.id, amount: round2(cuota || 0) });
+      break;
+    }
     case 'openReconcile': openReconcileSheet(el.getAttribute('data-id')); break;
     case 'saveReconcile': saveReconcileFromSheet(el.getAttribute('data-id')); break;
     case 'saveTransfer': saveTransferFromSheet(); break;
