@@ -304,6 +304,14 @@ document.addEventListener('click', function (ev) {
     case 'dueUndo': undoDueDone(el.getAttribute('data-ref')); break;
     case 'openTransferRow': openTransferDetail(el.getAttribute('data-id')); break;
     case 'deleteTransfer': deleteTransfer(el.getAttribute('data-id')); break;
+    case 'setTransferFrom': {
+      const tid = el.getAttribute('data-id');
+      const shT = document.querySelector('#sheetRoot .sheet');
+      const selT = shT ? shT.querySelector('[data-fk="trFrom"]') : null;
+      const nfT = selT ? selT.value : '';
+      if (nfT && changeTransferFrom(tid, nfT)) { toast('Origen cambiado: los saldos se ajustaron'); openTransferDetail(tid); render(); }
+      break;
+    }
     case 'openRec': openRecurringSheet(el.getAttribute('data-id'), el.getAttribute('data-kind') ? { kind: el.getAttribute('data-kind') } : null); break;
     case 'openIncome': openIncomeSheet(el.getAttribute('data-id')); break;
     case 'saveIncome': saveIncomeFromSheet(el.getAttribute('data-id')); break;

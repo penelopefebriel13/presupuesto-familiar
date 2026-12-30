@@ -292,6 +292,35 @@ function deleteTransfer(id) {
   toast('Eliminada: los saldos volvieron atrás');
 }
 
+/* cambia la cuenta de origen de un pago ya registrado y reasienta los saldos */
+function changeTransferFrom(id, newFromId) {
+  const t = (S.transfers || []).find(x => x.id === id);
+  if (!t || t.kind === 'ajuste' || !t.toId) return false;
+  const from = accById(newFromId);
+  if (!from || newFromId === t.fromId) return false;
+  (t.applied || []).forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
+  const amount = Number(t.amount) || 0;
+  const cur = t.cur || baseCur();
+  const amountBase = round2(cur === baseCur() ? amount : amount * (fxRate(cur) || 1));
+  const applied = [];
+  const push = (acc, c, d) => { const x = accBalanceDelta(acc, c, d); if (x) applied.push(x); };
+  if (from.type === 'credito') push(from, accCurrencies(from)[0] || baseCur(), +amount);
+  else push(from, baseCur(), -amountBase);
+  const to = accById(t.toId);
+  if (to) {
+    if (to.type === 'credito') push(to, cur, -amount);
+    else if (to.type === 'prestamo' && to.loanId) { /* lo lleva la tabla de amortización */ }
+    else if (to.type === 'prestamo' || to.type === 'deuda') push(to, baseCur(), -amountBase);
+    else push(to, baseCur(), +amountBase);
+  }
+  t.fromId = from.id;
+  t.amountBase = amountBase;
+  t.applied = applied;
+  if (S.settings) S.settings.lastPayFrom = from.id;
+  saveState();
+  return true;
+}
+
 function openTransferDetail(id) {
   const t = (S.transfers || []).find(x => x.id === id);
   if (!t) return;
@@ -348,6 +377,14 @@ function openTransferDetail(id) {
           (lg.nota ? '<div class="small">' + esc(lg.nota) + '</div>' : '') + '</div>' +
           '<div style="font-weight:700;white-space:nowrap">' + (lg.delta > 0 ? '+' : '−') + money(Math.abs(lg.delta), 2, lg.cur) + '</div></div>').join('') +
         '</div><p class="small" style="margin:6px 2px 0">Doble registro: lo que sale de una cuenta entra (baja la deuda) en la otra. Si el saldo no es el que esperabas, revisa la cuenta de origen del pago.</p>';
+    }
+  }
+  if (t.kind !== 'ajuste' && t.toId) {
+    const optsF = (t.kind === 'transfer' ? transferFromOptions('transfer') : cashAccounts()).filter(x => x.id !== t.toId);
+    if (optsF.length) {
+      html += '<div class="field" style="margin-top:12px"><div class="flabel">¿De qué cuenta salió realmente?</div>' +
+        '<select class="input" data-fk="trFrom">' + optsF.map(x => '<option value="' + x.id + '"' + (x.id === t.fromId ? ' selected' : '') + '>' + esc(accIcon(x) + ' ' + x.name) + '</option>').join('') + '</select></div>' +
+        '<div class="btn-row"><button class="btn sm block" data-act="setTransferFrom" data-id="' + t.id + '">Cambiar la cuenta de origen y ajustar saldos</button></div>';
     }
   }
   html += '<div class="btn-row sheet-foot"><button class="btn danger" data-act="deleteTransfer" data-id="' + t.id + '">Eliminar</button>' +
@@ -1091,6 +1128,11 @@ function dueAct(ref, act) {
     if (!acc) return;
     if (acc.type === 'credito') openTransferSheet({ kind: 'ccpay', toId: acc.id });
     else if (acc.type === 'deuda') openTransferSheet({ kind: 'debtpay', toId: acc.id });
+    else if (acc.type === 'prestamo') {
+      let montoC = undefined;
+      if (acc.loanId) { const lD = loanById(acc.loanId); if (lD) { const sD = PFFin.loanSummary(lD, todayISO()); montoC = sD.nextRow ? round2(sD.nextRow.cuota) : round2(sD.cuotaInicial || 0); } }
+      openTransferSheet({ kind: 'loanpay', toId: acc.id, amount: montoC, apply: 'cuota' });
+    }
     else openTransferSheet({ kind: 'transfer', toId: acc.id });
     return;
   }

@@ -231,6 +231,22 @@ function accExpensesHtml(a) {
       '<span class="ramt">' + money(e.amount, 2, e.currency || baseCur()) + '</span></button>').join('') + '</div>';
     if (delMes.length > 30) h += '<div class="small" style="margin-top:4px">… y ' + (delMes.length - 30) + ' más en ' + esc(mesNom) + '</div>';
   }
+  // pagos y transferencias de esta cuenta en el mes (para ver que sí salen de aquí y poder corregir el origen)
+  const trTodos = (S.transfers || []).filter(t => t && (t.fromId === a.id || t.toId === a.id));
+  const trMes = trTodos.filter(t => String(t.date || '').slice(0, 7) === k).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : (y.createdAt || 0) - (x.createdAt || 0)));
+  if (trMes.length) {
+    h += '<div class="small" style="margin-top:10px;font-weight:700">Pagos y transferencias · ' + trMes.length + '</div>';
+    h += '<div class="rows" style="margin-top:4px">' + trMes.slice(0, 12).map(t => {
+      const meta = (typeof TR_META !== 'undefined' && TR_META[t.kind]) || { i: '⇄', n: 'Transferencia' };
+      const otra = accById(t.fromId === a.id ? t.toId : t.fromId);
+      const sale = t.fromId === a.id;
+      return '<button class="row" data-act="openTransferRow" data-id="' + t.id + '"><span class="ricon">' + meta.i + '</span>' +
+        '<span class="rmain"><span class="rtitle">' + esc(meta.n + ' · ' + (sale ? 'sale → ' + (otra ? otra.name : '—') : 'de ' + (otra ? otra.name : '—'))) + '</span>' +
+        '<span class="rsub">' + esc(fmtDay(t.date) + (t.note ? ' · ' + t.note : '')) + '</span></span>' +
+        '<span class="ramt">' + (sale ? '−' : '−') + money(t.amount, 2, t.cur) + '</span></button>';
+    }).join('') + '</div>';
+    if (trMes.length > 12) h += '<div class="small" style="margin-top:4px">… y ' + (trMes.length - 12) + ' más</div>';
+  }
   h += '<div class="btn-row" style="margin-top:8px"><button class="btn sm block" data-act="accExpAll" data-id="' + a.id + '">Ver todos los gastos de esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en Gastos</button></div>';
   h += '</div>';
   return h;
