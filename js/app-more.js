@@ -22,6 +22,10 @@ function accBalanceDelta(a, cur, delta) {
     recalcCreditBalance(a);
     return { accId: a.id, cur: c, delta: round2(after - before) };
   }
+  if (isCashAcc(a) && typeof a.openingBalance === 'number') {
+    // el saldo de las cuentas de dinero se calcula: saldo inicial + movimientos (applied)
+    return { accId: a.id, cur: baseCur(), delta: round2(delta) };
+  }
   const before = Number(a.balance) || 0;
   const after = round2(before + delta);
   a.balance = after;

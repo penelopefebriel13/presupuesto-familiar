@@ -49,9 +49,42 @@ function accCurrencies(a) {
   }
   return [baseCur()];
 }
+/* cuentas de dinero (efectivo, banco, ahorro): su saldo = saldo inicial + movimientos registrados */
+function isCashAcc(a) { return !!(a && ['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(a.type) >= 0); }
+function cashMovesSum(accId) {
+  let sum = 0;
+  const sgn = x => (Number(x) || 0);
+  (S.expenses || []).forEach(e => { if (e && e.accId === accId) sum -= sgn(e.amountBase !== undefined ? e.amountBase : e.amount); });
+  (S.incomes || []).forEach(i => { if (i && i.accId === accId && i.sumToBalance !== false) sum += sgn(i.amountBase !== undefined ? i.amountBase : i.amount); });
+  (S.transfers || []).forEach(t => {
+    if (!t) return;
+    if (t.kind === 'ajuste') { (t.applied || []).forEach(ap => { if (ap && ap.accId === accId) sum += sgn(ap.delta); }); return; }
+    const amtB = sgn(t.amountBase !== undefined ? t.amountBase : t.amount);
+    if (t.fromId === accId) sum -= amtB;
+    if (t.toId === accId) sum += amtB;
+  });
+  return round2(sum);
+}
+function cashOpeningOf(a) {
+  if (typeof a.openingBalance === 'number') return a.openingBalance;
+  return Number(a.balance) || 0;
+}
+function migrateCashOpening() {
+  if (!S || !S.settings || S.settings.migCash61) return;
+  (S.accounts || []).forEach(a => {
+    if (isCashAcc(a) && typeof a.openingBalance !== 'number') {
+      a.openingBalance = round2((Number(a.balance) || 0) - cashMovesSum(a.id));
+      a.balTs = Date.now();
+    }
+  });
+  S.settings.migCash61 = true;
+  try { saveState(); } catch (e) { }
+}
+
 /* saldos por moneda: {DOP: 12000, USD: 350} (las cuentas que no son TC usan la moneda base) */
 function accBalances(a) {
   if (!a) return {};
+  if (isCashAcc(a)) return { [baseCur()]: accBalance(a) };
   if (a.type === 'credito') {
     const o = {};
     if (a.balances) Object.keys(a.balances).forEach(c => { if (a.balances[c] !== null && a.balances[c] !== undefined && a.balances[c] !== '') o[c] = Number(a.balances[c]) || 0; });
@@ -63,6 +96,7 @@ function accBalances(a) {
 function accBalance(a) {
   if (!a) return 0;
   if (a.type === 'prestamo' && a.loanId) { const l = loanById(a.loanId); if (l) return round2(PFFin.loanSummary(l, todayISO()).saldo); }
+  if (isCashAcc(a) && typeof a.openingBalance === 'number') return round2(a.openingBalance + cashMovesSum(a.id));
   const bal = accBalances(a);
   return round2(Object.keys(bal).reduce((s, cur) => s + bal[cur] * (cur === baseCur() ? 1 : (fxRate(cur) || 1)), 0));
 }
@@ -500,10 +534,14 @@ function openAccSheet(id, prefill) {
     html += '<label class="check"><input type="checkbox" data-fk="installments"' + (d.installments ? ' checked' : '') + '><span>Se puede usar a plazos (cuotas)</span></label>';
     html += '<div class="field" style="margin-top:8px">' + money2('Interés a plazos (% anual, si aplica)', 'instRate', '0 = sin interés', d.instRate) + '</div>';
   } else if (type === 'corriente' || type === 'ahorro' || type === 'debito') {
-    html += '<div class="row2" style="margin-top:14px">' + text2('Banco', 'bank', 'Popular, Banreservas…', d.bank) + money2('Balance a la fecha (' + esc(baseCur()) + ')', 'balance', '0', d.balance) + '</div>';
+    const valIni = a && typeof a.openingBalance === 'number' ? a.openingBalance : d.balance;
+    html += '<div class="row2" style="margin-top:14px">' + text2('Banco', 'bank', 'Popular, Banreservas…', d.bank) + money2('Saldo inicial (' + esc(baseCur()) + ')', 'balance', '0', valIni) + '</div>';
     html += '<div class="field">' + text2('Número de cuenta (completo)', 'acctNo', 'Ej.: 8123456789', d.acctNo) + '</div>';
+    if (a) html += '<div class="help">Saldo actual: <b>' + money(accBalance(a)) + '</b> = saldo inicial ' + money(cashOpeningOf(a)) + ' ' + (cashMovesSum(a.id) < 0 ? '− ' + money(Math.abs(cashMovesSum(a.id))) : '+ ' + money(cashMovesSum(a.id))) + ' de movimientos registrados (gastos, ingresos, pagos y cuadres).</div>';
   } else if (type === 'efectivo') {
-    html += '<div class="row2" style="margin-top:14px">' + money2('Balance a la fecha', 'balance', '0', d.balance) + '<div></div></div>';
+    const valIniE = a && typeof a.openingBalance === 'number' ? a.openingBalance : d.balance;
+    html += '<div class="row2" style="margin-top:14px">' + money2('Saldo inicial', 'balance', '0', valIniE) + '<div></div></div>';
+    if (a) html += '<div class="help">Saldo actual: <b>' + money(accBalance(a)) + '</b> (inicial + movimientos).</div>';
   } else if (type === 'prestamo') {
     html += '<div class="field">' + text2('Número de préstamo o cuenta (completo)', 'acctNo', 'Ej.: 001-2345678-9', d.acctNo) + '</div>';
     if (linked) {
@@ -693,6 +731,12 @@ function saveAccFromSheet(id) {
       months: intOrNull(f.months), payment: parseOrNull(f.payment),
       instrument: f.instrument, maturity: f.maturity || '', dueDate: f.dueDate || '', note: f.note || ''
     };
+    if (['efectivo', 'corriente', 'ahorro', 'debito'].indexOf(type) >= 0) {
+      const typedIni = parseOrNull(f.balance);
+      data.openingBalance = round2(typedIni === null ? 0 : typedIni);
+      data.balance = data.openingBalance;
+      data.balTs = Date.now();
+    }
     if (id) {
       acc = accById(id);
       if (acc) { delete acc.currencies; delete acc.balances; delete acc.installments; delete acc.instRate; delete acc.last4; Object.assign(acc, data); }

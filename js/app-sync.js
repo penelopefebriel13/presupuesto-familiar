@@ -231,7 +231,7 @@ function mergeStates(local, remote) {
         b[tsField] = o2[tsField];
       }
     });
-  })('accounts', 'balTs', ['balance', 'balances']);
+  })('accounts', 'balTs', ['balance', 'balances', 'openingBalance']);
   (function mergeLoanTs() {
     const pairsL = {}; (Array.isArray(other.loans) ? other.loans : []).forEach(function (x) { if (x && x.id) pairsL[x.id] = x; });
     (Array.isArray(out.loans) ? out.loans : []).forEach(function (b) {
