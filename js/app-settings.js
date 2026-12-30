@@ -329,6 +329,16 @@ document.addEventListener('click', function (ev) {
     case 'apUndo': { const id = el.getAttribute('data-id'); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
     case 'openLoanGo': closeSheet(); openLoan(el.getAttribute('data-id')); break;
     case 'acurtog': toggleAccCur(el.getAttribute('data-val')); break;
+    case 'toggleAccExp': { UI.accExpOpen = UI.accExpOpen || {}; const id = el.getAttribute('data-id'); UI.accExpOpen[id] = !UI.accExpOpen[id]; render(); break; }
+    case 'accExpMonth': { UI.month = shiftMonth(UI.month || monthKey(todayISO()), Number(el.getAttribute('data-d')) || 0); render(); break; }
+    case 'accExpAll': {
+      const id = el.getAttribute('data-id');
+      UI.filter = emptyFilter(); UI.filter.accs = [id];
+      UI.month = UI.month || monthKey(todayISO());
+      UI.accExpOpen = {};
+      go('gastos');
+      break;
+    }
     case 'chip': {
       const group = el.getAttribute('data-group');
       const val = el.getAttribute('data-val');

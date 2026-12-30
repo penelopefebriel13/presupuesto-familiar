@@ -194,9 +194,46 @@ function accRowHtml(a) {
     right = '<span class="ramt"' + (debt && p.amt > 0 ? ' style="color:var(--danger)"' : '') + '>' + (debt && p.amt > 0 ? '−' : '') + money(p.amt, 2, p.cur) + '</span>';
   }
   const act = a.type === 'prestamo' && a.loanId ? ' data-act="openLoanGo" data-id="' + a.loanId + '"' : ' data-act="openAcc" data-id="' + a.id + '"';
-  return '<button class="row wrap"' + act + '><span class="ricon">' + accIcon(a) + '</span>' +
+  const puedeVer = ['credito', 'corriente', 'ahorro', 'debito', 'efectivo'].indexOf(a.type) >= 0;
+  const abierto = !!(UI.accExpOpen && UI.accExpOpen[a.id]);
+  let h = '<div class="acc-item">';
+  h += '<button class="row wrap"' + act + '><span class="ricon">' + accIcon(a) + '</span>' +
     '<span class="rmain"><span class="rtitle">' + esc(a.name) + '</span><span class="rsub">' + esc((sub || (a.type === 'efectivo' ? '' : accTypeLabel(a.type))) + extra) + '</span></span>' +
     right + '</button>';
+  if (puedeVer) {
+    h += '<button class="link-btn acc-exp-toggle" data-act="toggleAccExp" data-id="' + a.id + '" aria-expanded="' + (abierto ? 'true' : 'false') + '">' +
+      (abierto ? '▴ Ocultar gastos' : '▾ Ver gastos de esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta')) + '</button>';
+    if (abierto) h += accExpensesHtml(a);
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---------- gastos de una cuenta/tarjeta, desplegables desde Cuentas ---------- */
+function accExpensesHtml(a) {
+  const k = UI.month || monthKey(todayISO());
+  const todos = (S.expenses || []).filter(e => e.accId === a.id);
+  const delMes = todos.filter(e => String(e.date || '').slice(0, 7) === k).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : (y.createdAt || 0) - (x.createdAt || 0)));
+  const tot = {};
+  delMes.forEach(e => { const c = e.currency || baseCur(); tot[c] = round2((tot[c] || 0) + (Number(e.amount) || 0)); });
+  const mesNom = MONTHS[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(0, 4);
+  let h = '<div class="acc-exp">';
+  h += '<div class="acc-exp-head"><button class="icon-btn" data-act="accExpMonth" data-id="' + a.id + '" data-d="-1" aria-label="Mes anterior">‹</button>' +
+    '<span class="small" style="font-weight:700">' + esc(mesNom) + ' · ' + delMes.length + ' gasto' + (delMes.length === 1 ? '' : 's') + '</span>' +
+    '<button class="icon-btn" data-act="accExpMonth" data-id="' + a.id + '" data-d="1" aria-label="Mes siguiente">›</button>' +
+    '<b style="margin-left:auto">' + esc(Object.keys(tot).filter(c => tot[c]).map(c => money(tot[c], 2, c)).join(' · ') || money(0, 2)) + '</b></div>';
+  if (!delMes.length) {
+    h += '<div class="small" style="margin-top:6px">Sin gastos registrados con esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en ' + esc(mesNom) + '.' + (todos.length ? ' (Tiene ' + todos.length + ' en total.)' : '') + '</div>';
+  } else {
+    h += '<div class="rows" style="margin-top:6px">' + delMes.slice(0, 30).map(e =>
+      '<button class="row" data-act="openExpense" data-id="' + e.id + '"><span class="ricon">' + catEmoji(e.catId) + '</span>' +
+      '<span class="rmain"><span class="rtitle">' + esc(e.desc || 'Gasto') + '</span><span class="rsub">' + esc(fmtDay(e.date) + ' · ' + catName(e.catId)) + '</span></span>' +
+      '<span class="ramt">' + money(e.amount, 2, e.currency || baseCur()) + '</span></button>').join('') + '</div>';
+    if (delMes.length > 30) h += '<div class="small" style="margin-top:4px">… y ' + (delMes.length - 30) + ' más en ' + esc(mesNom) + '</div>';
+  }
+  h += '<div class="btn-row" style="margin-top:8px"><button class="btn sm block" data-act="accExpAll" data-id="' + a.id + '">Ver todos los gastos de esta ' + (a.type === 'credito' ? 'tarjeta' : 'cuenta') + ' en Gastos</button></div>';
+  h += '</div>';
+  return h;
 }
 
 function viewCuentas() {
