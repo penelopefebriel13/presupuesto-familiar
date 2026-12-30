@@ -196,6 +196,22 @@ function viewPrestamo() {
     html += '<div class="card" style="margin-top:12px;background:var(--warn-soft);border-color:transparent;color:var(--warn)"><b>⚠ Cuota que no cubre los intereses</b><div class="small" style="color:inherit">Cuota' + (s.warnings.length > 1 ? 's' : '') + ' ' + s.warnings.map(w => w.row).join(', ') + ': el interés del mes supera la cuota, así que el saldo crece. Revisa la tasa o el interés de ' + (s.warnings.length > 1 ? 'esas cuotas' : 'esa cuota') + '.</div></div>';
   }
 
+  // pagos registrados hacia este préstamo (para verlos y poder eliminarlos)
+  const accPrest = accForLoan(l.id);
+  const pagosL = (S.transfers || []).filter(t => accPrest && t.toId === accPrest.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
+  if (pagosL.length) {
+    html += '<div class="section-title"><h2>Pagos registrados</h2><span class="small">' + pagosL.length + '</span></div><div class="rows">';
+    pagosL.slice(0, 12).forEach(t => {
+      const fA = accById(t.fromId);
+      const meta = (typeof TR_META !== 'undefined' && TR_META[t.kind]) || { i: '🏠', n: 'Pago' };
+      html += '<button class="row" data-act="openTransferRow" data-id="' + t.id + '"><span class="ricon">' + meta.i + '</span>' +
+        '<span class="rmain"><span class="rtitle">' + esc(fmtDay(t.date, true)) + ' · ' + esc(fA ? fA.name : '—') + '</span>' +
+        '<span class="rsub">' + esc((t.note || meta.n) + (t.loanPaid ? ' · marcó una cuota pagada' : '')) + '</span></span>' +
+        '<span class="ramt">' + money(t.amount, 2, t.cur) + '</span></button>';
+    });
+    html += '</div><p class="small" style="margin:6px 2px 0">Toca un pago para verlo o eliminarlo (si lo eliminas, el dinero vuelve a la cuenta y la cuota se desmarca).</p>';
+  }
+
   // tabla
   const hasIns = Number(l.insurance) > 0;
   html += '<div class="section-title"><h2>Tabla de amortización</h2><span class="small">Toca una cuota para editarla</span></div>';

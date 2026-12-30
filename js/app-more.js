@@ -225,6 +225,10 @@ function deleteTransfer(id) {
   if (!t) return;
   if (!confirm('¿Eliminar esta ' + TR_META[t.kind].n.toLowerCase() + ' de ' + money(t.amount, 2, t.cur) + '? Se devuelven los saldos a como estaban.')) return;
   (t.applied || []).forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
+  if (t.loanPaid && t.loanId && typeof loanById === 'function') {
+    const l = loanById(t.loanId);
+    if (l) l.paidCount = Math.max(0, Math.round(Number(l.paidCount) || 0) - 1);
+  }
   S.transfers = S.transfers.filter(x => x.id !== id);
   saveState();
   closeSheet();
@@ -255,9 +259,14 @@ function viewTransferencias() {
   html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">' + monthNav() + '</div>';
   html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="openTransfer">＋ Transferir o pagar</button></div>';
   if (!list.length) {
+    const otrosT = {};
+    (S.transfers || []).forEach(t => { const kk = String(t.date || '').slice(0, 7); if (kk && kk !== k) otrosT[kk] = (otrosT[kk] || 0) + 1; });
+    const keysT = Object.keys(otrosT).sort().reverse();
     html += '<div class="card" style="margin-top:12px"><div class="empty"><div class="e-ico">⇄</div>' +
       '<p>Registra aquí los traspasos entre tus cuentas (de ahorro a corriente, etc.) y los pagos de tarjetas, préstamos y deudas personales.</p>' +
       '<p class="small" style="margin-top:-4px">Al guardar, el saldo de las cuentas se ajusta solo; si lo eliminas, los saldos vuelven a como estaban.</p>' +
+      (keysT.length ? '<div class="small" style="margin-top:6px">Pagos y transferencias en otros meses:</div><div class="chips" style="margin-top:6px">' +
+        keysT.slice(0, 8).map(kk => '<button type="button" class="chip" data-act="goMonth" data-k="' + kk + '">' + esc(monthLabel(kk)) + ' · ' + otrosT[kk] + '</button>').join('') + '</div>' : '') +
       '<button class="btn primary sm" data-act="openTransfer">＋ Hacer el primero</button></div></div>';
   } else {
     html += '<div class="rows" style="margin-top:12px">' + list.map(t => {
@@ -367,22 +376,27 @@ function createRecurringTransfer(r, dateISO) {
     const cur = p.cur, amount = p.amount;
     const amountBase = round2(amount * (cur === baseCur() ? 1 : (fxRate(cur) || 1)));
     const applied = [];
+    let avanzoPrestamo = false;
     const push = (acc, c, d) => { const x = accBalanceDelta(acc, c, d); if (x) applied.push(x); };
     if (from.type === 'credito') push(from, accCurrencies(from)[0] || baseCur(), +amount);
     else push(from, baseCur(), -amountBase);
     if (to.type === 'credito') push(to, cur, -amount);
     else if (to.type === 'prestamo' && to.loanId) {
-      // el préstamo lo lleva su tabla; solo si el conteo de cuotas está fijado a mano se avanza
+      // la cuota queda pagada en la tabla de amortización
       const l = to.loanId ? loanById(to.loanId) : null;
-      if (l && l.paidCount !== undefined && l.paidCount !== null && l.paidCount !== '') {
-        l.paidCount = Math.round(Number(l.paidCount)) + 1;
+      if (l) {
+        const sL = PFFin.loanSummary(l, todayISO());
+        const totL = (sL.rows || []).length || 9999;
+        if ((sL.paidCount || 0) < totL) { l.paidCount = Math.min((sL.paidCount || 0) + 1, totL); avanzoPrestamo = true; }
       }
     }
     else if (to.type === 'prestamo' || to.type === 'deuda') push(to, baseCur(), -amountBase);
     else push(to, baseCur(), +amountBase);
+    const tipoRec = to.type === 'prestamo' ? 'loanpay' : (to.type === 'deuda' ? 'debtpay' : 'ccpay');
     const rec = {
-      id: uid(), date: dateISO, kind: (to.type === 'prestamo' && to.loanId) ? 'prestamo' : 'ccpay', fromId: from.id, toId: to.id, amount: amount, cur: cur,
-      amountBase: amountBase, note: r.name || 'Pago fijo de tarjeta', applied: applied, createdAt: Date.now(), recId: r.id
+      id: uid(), date: dateISO, kind: tipoRec, fromId: from.id, toId: to.id, amount: amount, cur: cur,
+      amountBase: amountBase, note: r.name || 'Pago fijo', applied: applied, createdAt: Date.now(), recId: r.id,
+      loanId: (to.type === 'prestamo' && to.loanId) ? to.loanId : null, loanPaid: avanzoPrestamo
     };
     S.transfers.push(rec);
     last = rec;
