@@ -979,6 +979,10 @@ function dueAct(ref, act) {
 
 /* marcar un pago próximo como realizado: 'reg' lo registra; 'skip' solo lo quita hasta la próxima fecha */
 function markDueDone(ref, mode, fechaISO) {
+  try { return markDueDoneDo(ref, mode, fechaISO); }
+  catch (e) { try { closeSheet(); } catch (e2) { } toast('No se pudo registrar: ' + (e && e.message ? e.message : e)); }
+}
+function markDueDoneDo(ref, mode, fechaISO) {
   if (!ref) return;
   const p = String(ref).split('|');
   if (p[0] === 'rec') {
@@ -998,7 +1002,7 @@ function markDueDone(ref, mode, fechaISO) {
     r.next = recNextAfter(r);
     r.done = (Number(r.done) || 0) + 1;
     UI.month = monthKey(fReg);
-    UI.view = 'gastos';
+    UI.view = (r.kind === 'transfer') ? 'transferencias' : 'gastos';
     saveState(); render(); closeSheet();
     const tA = r.kind === 'transfer' ? accById(r.toId) : null;
     toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» registrado · ' + money(hecho.amount, 2, hecho.currency || baseCur()) + ' · ' + fmtDay(fReg, true));
