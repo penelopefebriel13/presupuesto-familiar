@@ -30,6 +30,25 @@ function accBalanceDelta(a, cur, delta) {
 /* ============================================================
    2. TRANSFERENCIAS ENTRE CUENTAS Y PAGOS (TC, préstamo, deuda)
    ============================================================ */
+function migratePrestamosLegacy() {
+  if (!S || !S.settings || S.settings.migPrest50) return;
+  S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
+  S.transfers.forEach(t => {
+    if (t.kind !== 'prestamo') return;
+    t.kind = 'loanpay';
+    const accD = (S.accounts || []).find(a => a.id === t.toId);
+    if (accD && accD.type === 'prestamo' && accD.loanId && typeof loanById === 'function' && !t.loanPaid) {
+      const l = loanById(accD.loanId);
+      if (l) {
+        const sL = PFFin.loanSummary(l, todayISO());
+        const totL = (sL.rows || []).length || 9999;
+        if ((sL.paidCount || 0) < totL) { l.paidCount = Math.min((sL.paidCount || 0) + 1, totL); t.loanPaid = true; t.loanId = l.id; t.loanApply = 'cuota'; }
+      }
+    }
+  });
+  S.settings.migPrest50 = true;
+  if (typeof saveState === 'function') saveState();
+}
 const TR_KINDS = [
   { v: 'transfer', n: 'Transferencia', i: '⇄' },
   { v: 'ccpay', n: 'Pago de tarjeta', i: '💳' },
@@ -55,10 +74,12 @@ function transferSheetRead() {
   const v = k => { const el = sh.querySelector('[data-fk="' + k + '"]'); return el ? el.value : ''; };
   const kindEl = sh.querySelector('.chip.on[data-group="tkind"]');
   const curEl = sh.querySelector('.chip.on[data-group="tcur"]');
+  const apEl = sh.querySelector('.chip.on[data-group="tapply"]');
   return {
     kind: kindEl ? kindEl.getAttribute('data-val') : 'transfer',
     fromId: v('tfrom'), toId: v('tto'), amount: v('tamount'), date: v('tdate'), note: v('tnote'),
-    cur: curEl ? curEl.getAttribute('data-val') : ''
+    cur: curEl ? curEl.getAttribute('data-val') : '',
+    apply: apEl ? apEl.getAttribute('data-val') : ''
   };
 }
 
@@ -99,6 +120,18 @@ function openTransferSheet(preset) {
 
   html += '<div class="field" style="margin-top:12px"><div class="amount-wrap"><span class="cur">' + esc(curSym(cur)) + '</span>' +
     '<input data-fk="tamount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(preAmt === '' ? '' : String(preAmt)) + '" aria-label="Monto"></div></div>';
+  if (linked) {
+    const lLink = loanById(to.loanId);
+    const sLink = lLink ? PFFin.loanSummary(lLink, todayISO()) : null;
+    const nr = sLink && sLink.nextRow;
+    const cuotaL = nr ? nr.cuota : (sLink ? sLink.cuotaInicial : 0);
+    const esCuota = preAmt !== '' && Math.abs(Number(preAmt) - Number(cuotaL)) < 1;
+    const apply = p.apply || (esCuota ? 'cuota' : 'capital');
+    html += '<div class="field" style="margin-top:10px"><span class="flabel">¿A qué se aplica este pago?</span><div class="chips" data-group="tapply">' +
+      '<button type="button" class="chip' + (apply === 'cuota' ? ' on' : '') + '" data-act="chip" data-group="tapply" data-val="cuota">📅 Cuota' + (nr ? ' ' + nr.n : '') + '</button>' +
+      '<button type="button" class="chip' + (apply === 'capital' ? ' on' : '') + '" data-act="chip" data-group="tapply" data-val="capital">🏦 Abono a capital</button>' +
+      '</div><div class="hint">' + esc(nr ? ('Cuota ' + nr.n + ' de ' + ((sLink && sLink.rows) ? sLink.rows.length : '') + ': ' + money(cuotaL) + ' · vence ' + fmtDay(nr.date, true) + '. Si pagas la cuota, queda marcada como pagada en la tabla; un abono a capital baja el saldo sin marcar cuota.') : 'Elige si este pago cubre una cuota del préstamo o es un abono a capital.') + '</div></div>';
+  }
   if (isCC && ccInfo) {
     const ccDue = cardPayDue(to);
     html += '<div class="hint" id="trOwed" style="margin-top:-4px">' + esc(cardOwedLine(to, ccInfo, cur)) + '</div>' +
@@ -207,7 +240,8 @@ function saveTransferFromSheet() {
   }
 
   let avanzoPrest = false;
-  if (to.type === 'prestamo' && to.loanId && (f.kind === 'loanpay' || f.kind === 'transfer' || f.kind === 'prestamo')) {
+  const aplicaL = (f.apply === 'cuota') || (!f.apply && (f.kind === 'loanpay' || f.kind === 'transfer' || f.kind === 'prestamo'));
+  if (to.type === 'prestamo' && to.loanId && aplicaL) {
     const lP = loanById(to.loanId);
     if (lP) {
       const sP = PFFin.loanSummary(lP, todayISO());
@@ -219,7 +253,8 @@ function saveTransferFromSheet() {
     id: uid(), date: f.date || todayISO(), kind: f.kind, fromId: from.id, toId: to.id,
     amount: round2(amount), cur: cur, amountBase: amountBase, note: (f.note || '').trim(),
     applied: applied, createdAt: Date.now(),
-    loanId: (to.type === 'prestamo' && to.loanId) ? to.loanId : null, loanPaid: avanzoPrest
+    loanId: (to.type === 'prestamo' && to.loanId) ? to.loanId : null, loanPaid: avanzoPrest,
+    loanApply: (to.type === 'prestamo' && to.loanId) ? (f.apply || 'cuota') : null
   };
   S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
   S.transfers.push(rec);
@@ -233,7 +268,8 @@ function saveTransferFromSheet() {
 function deleteTransfer(id) {
   const t = (S.transfers || []).find(x => x.id === id);
   if (!t) return;
-  if (!confirm('¿Eliminar esta ' + TR_META[t.kind].n.toLowerCase() + ' de ' + money(t.amount, 2, t.cur) + '? Se devuelven los saldos a como estaban.')) return;
+  const tipoT = TR_META[t.kind] || TR_META.transfer;
+  if (!confirm('¿Eliminar esta ' + tipoT.n.toLowerCase() + ' de ' + money(t.amount, 2, t.cur) + '? Se devuelven los saldos a como estaban.')) return;
   (t.applied || []).forEach(ap => { const a = accById(ap.accId); if (a) accBalanceDelta(a, ap.cur, -ap.delta); });
   if (t.loanPaid && t.loanId && typeof loanById === 'function') {
     const l = loanById(t.loanId);
