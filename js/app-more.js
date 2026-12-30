@@ -941,10 +941,11 @@ function openDueAsk(ref) {
   if (tipo === 'rec') {
     const r = (S.recurring || []).find(x => x.id === p[1]);
     const esTr = r && r.kind === 'transfer';
-    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">' +
+    html += '<div class="field" style="margin-top:10px"><div class="flabel">Fecha con la que se registra</div><input class="input" data-fk="dueDate" type="date" value="' + esc(it.date) + '"></div>';
+    html += '<div class="btn-row" style="margin-top:4px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">' +
       (esTr ? 'Registrar el pago ahora' : (r && r.kind === 'ingreso' ? 'Registrar el ingreso ahora' : 'Registrar el gasto ahora')) + '</button></div>';
-    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista (ya lo pagué por fuera)</button></div>';
-    html += '<div class="hint">«Registrar» anota el movimiento con fecha ' + esc(fmtDay(it.date, true)) + ' y pasa al próximo mes. «Solo quitarlo» no anota nada y también pasa al próximo mes.</div>';
+    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Ya lo pagué: quitarlo de la lista SIN registrar</button></div>';
+    html += '<div class="hint">El botón verde <b>anota el movimiento</b> (gasto, ingreso o pago) con la fecha de arriba y pasa al próximo mes. El botón blanco <b>no anota nada</b>: solo quita el aviso y pasa al próximo mes.</div>';
   } else if (tipo === 'loan') {
     html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">Marcar la cuota como pagada</button></div>';
     html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista</button></div>';
@@ -961,6 +962,9 @@ function openDueAsk(ref) {
   openSheet(html);
 }
 function dueAct(ref, act) {
+  const shD = document.querySelector('#sheetRoot .sheet');
+  const dateEl = shD ? shD.querySelector('[data-fk="dueDate"]') : null;
+  const fechaElegida = dateEl && dateEl.value ? dateEl.value : '';
   if (act === 'pay') {
     const p = String(ref).split('|');
     const acc = accById(p[1]);
@@ -970,11 +974,11 @@ function dueAct(ref, act) {
     else openTransferSheet({ kind: 'transfer', toId: acc.id });
     return;
   }
-  markDueDone(ref, act === 'skip' ? 'skip' : 'reg');
+  markDueDone(ref, act === 'skip' ? 'skip' : 'reg', fechaElegida);
 }
 
 /* marcar un pago próximo como realizado: 'reg' lo registra; 'skip' solo lo quita hasta la próxima fecha */
-function markDueDone(ref, mode) {
+function markDueDone(ref, mode, fechaISO) {
   if (!ref) return;
   const p = String(ref).split('|');
   if (p[0] === 'rec') {
@@ -988,13 +992,16 @@ function markDueDone(ref, mode) {
       toast('«' + r.name + '» quitado de la lista (sin registrar nada)');
       return;
     }
-    const hecho = createRecurringExpense(r, r.next);
+    const fReg = fechaISO || r.next;
+    const hecho = createRecurringExpense(r, fReg);
     if (!hecho) { toast('No hay nada que registrar (saldo 0 o préstamo al día)'); return; }
     r.next = recNextAfter(r);
     r.done = (Number(r.done) || 0) + 1;
+    UI.month = monthKey(fReg);
+    UI.view = 'gastos';
     saveState(); render(); closeSheet();
     const tA = r.kind === 'transfer' ? accById(r.toId) : null;
-    toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» registrado');
+    toast((r.kind === 'ingreso' ? 'Ingreso' : (r.kind === 'transfer' ? ((tA && tA.type === 'prestamo') ? 'Pago de préstamo' : 'Pago de tarjeta') : 'Gasto')) + ' «' + r.name + '» registrado · ' + money(hecho.amount, 2, hecho.currency || baseCur()) + ' · ' + fmtDay(fReg, true));
     return;
   }
   if (p[0] === 'loan') {
