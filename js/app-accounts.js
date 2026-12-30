@@ -272,9 +272,26 @@ function viewCuentas() {
       '<div class="help">Patrimonio neto = disponible + inversiones − deudas. Las tarjetas en otras monedas se convierten con la tasa de Ajustes.</div>' +
       '</div>';
 
+    // ordenar las cuentas dentro de cada grupo
+    const modo = (S.settings && S.settings.accSort) || 'default';
+    const cmpAcc = (a, b) => {
+      if (modo === 'bank') {
+        const ba = String(a.bank || '').toLowerCase(), bb = String(b.bank || '').toLowerCase();
+        if (ba !== bb) return (ba || 'zzz').localeCompare(bb || 'zzz');
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      }
+      if (modo === 'amount') return accBalance(b) - accBalance(a);
+      if (modo === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+      return 0;
+    };
+    const sortChips = [['default', 'Como están'], ['bank', 'Banco'], ['amount', 'Monto'], ['name', 'Nombre']];
+    html += '<div class="field" style="margin-top:12px"><span class="flabel">Ordenar cuentas</span><div class="chips" data-group="accsort">' +
+      sortChips.map(x => '<button type="button" class="chip' + (modo === x[0] ? ' on' : '') + '" data-act="accSort" data-val="' + x[0] + '">' + x[1] + '</button>').join('') +
+      '</div></div>';
     ACC_GROUPS.forEach(g => {
-      const items = S.accounts.filter(a => g.t.indexOf(a.type) >= 0 || (a.type === undefined && g.t.indexOf('efectivo') >= 0));
+      let items = S.accounts.filter(a => g.t.indexOf(a.type) >= 0 || (a.type === undefined && g.t.indexOf('efectivo') >= 0));
       if (!items.length) return;
+      if (modo !== 'default') items = items.slice().sort(cmpAcc);
       html += '<div class="section-title"><h2>' + esc(g.n) + '</h2></div><div class="rows">' + items.map(accRowHtml).join('') + '</div>';
     });
 

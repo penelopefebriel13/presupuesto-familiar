@@ -330,6 +330,7 @@ document.addEventListener('click', function (ev) {
     case 'apUndo': { const id = el.getAttribute('data-id'); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
     case 'openLoanGo': closeSheet(); openLoan(el.getAttribute('data-id')); break;
     case 'acurtog': toggleAccCur(el.getAttribute('data-val')); break;
+    case 'accSort': { S.settings.accSort = el.getAttribute('data-val') || 'default'; saveState(); render(); break; }
     case 'toggleAccExp': {
       UI.accExpOpen = UI.accExpOpen || {};
       const id = el.getAttribute('data-id');
