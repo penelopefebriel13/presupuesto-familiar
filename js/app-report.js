@@ -16,8 +16,9 @@ function reportData(wsOpt) {
   const ws = wsOpt || UI.weekStart || weekStartOf(todayISO());
   const we = isoAddDays(ws, 6);
   const prevWs = isoAddDays(ws, -7);
-  const list = S.expenses.filter(e => e.date >= ws && e.date <= we);
-  const prev = S.expenses.filter(e => e.date >= prevWs && e.date < ws);
+  const movs = allMoves();
+  const list = movs.filter(e => e.date >= ws && e.date <= we);
+  const prev = movs.filter(e => e.date >= prevWs && e.date < ws);
   const total = round2(list.reduce((a, e) => a + amtBase(e), 0));
   const prevTotal = round2(prev.reduce((a, e) => a + amtBase(e), 0));
 
@@ -43,7 +44,7 @@ function reportData(wsOpt) {
   const weeks = [];
   for (let i = 3; i >= 0; i--) {
     const s = isoAddDays(ws, -7 * i), e2 = isoAddDays(s, 6);
-    weeks.push({ ws: s, we: e2, total: round2(S.expenses.filter(x => x.date >= s && x.date <= e2).reduce((a, x) => a + amtBase(x), 0)) });
+    weeks.push({ ws: s, we: e2, total: round2(allMoves().filter(x => x.date >= s && x.date <= e2).reduce((a, x) => a + amtBase(x), 0)) });
   }
 
   return {

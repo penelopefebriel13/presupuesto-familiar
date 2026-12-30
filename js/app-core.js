@@ -2,7 +2,7 @@
 'use strict';
 
 const LS_KEY = 'pf_v_1';
-const BUILD = 'pf-v62';   // versión publicada (debe coincidir con CACHE en sw.js)
+const BUILD = 'pf-v63';   // versión publicada (debe coincidir con CACHE en sw.js)
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.08a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>',
@@ -378,7 +378,7 @@ function expenseRow(e) {
 function viewInicio() {
   const k = UI.month;
   const today = todayISO();
-  const ex = expensesOfMonth(k);
+  const ex = allMoves().filter(e => String(e.date || '').slice(0, 7) === k);
   const spent = round2(ex.reduce((a, e) => a + amtBase(e), 0));
   const budget = round2(S.categories.reduce((a, c) => a + (Number(c.budget) || 0), 0));
   const dim = daysInMonth(k);
@@ -400,7 +400,8 @@ function viewInicio() {
   const byCat = {};
   ex.forEach(e => { const id = e.catId || '_'; byCat[id] = (byCat[id] || 0) + amtBase(e); });
   const cats = S.categories.map(c => ({ c: c, spent: byCat[c.id] || 0 })).filter(x => x.spent > 0 || (Number(x.c.budget) || 0) > 0);
-  const otherSpent = Object.keys(byCat).filter(id => !catById(id)).reduce((a, id) => a + byCat[id], 0);
+  if (byCat['__tr']) cats.push({ c: { id: '__tr', name: 'Pagos y transferencias', emoji: '⇄', budget: 0 }, spent: byCat['__tr'] });
+  const otherSpent = Object.keys(byCat).filter(id => id !== '__tr' && !catById(id)).reduce((a, id) => a + byCat[id], 0);
   const maxSpent = Math.max(1, ...cats.map(x => x.spent));
   cats.sort((a, b) => b.spent - a.spent);
   const topCats = cats.slice(0, 6);
@@ -466,7 +467,7 @@ function viewInicio() {
 
   // reporte semanal
   const wS = weekStartOf(today), wE = isoAddDays(wS, 6);
-  const wTotal = round2(S.expenses.filter(e => e.date >= wS && e.date <= wE).reduce((a, e) => a + amtBase(e), 0));
+  const wTotal = round2(allMoves().filter(e => e.date >= wS && e.date <= wE).reduce((a, e) => a + amtBase(e), 0));
   html += '<button class="card tight" style="width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;text-align:left" data-act="go" data-view="reporte">' +
     '<span style="flex:1;min-width:0"><span class="rtitle">📊 Reporte de la semana</span><br><span class="rsub">' + fmtDay(wS) + ' – ' + fmtDay(wE) + ' · por categoría, listo para correo</span></span>' +
     '<span class="ramt">' + money(wTotal, 0) + '</span></button>';
