@@ -2,7 +2,7 @@
 'use strict';
 
 const LS_KEY = 'pf_v_1';
-const BUILD = 'pf-v60';   // versión publicada (debe coincidir con CACHE en sw.js)
+const BUILD = 'pf-v61';   // versión publicada (debe coincidir con CACHE en sw.js)
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const ICONS = {
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56h.08a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>',
@@ -190,8 +190,8 @@ const UI = {
 function expensesOfMonth(key) { return S.expenses.filter(e => e.date.slice(0, 7) === key); }
 function catById(id) { return S.categories.find(c => c.id === id) || null; }
 function accById(id) { return S.accounts.find(a => a.id === id) || null; }
-function catName(id) { const c = catById(id); return c ? c.name : 'Sin categoría'; }
-function catEmoji(id) { const c = catById(id); return c ? c.emoji : '📦'; }
+function catName(id) { if (id === '__tr') return 'Pagos y transferencias'; const c = catById(id); return c ? c.name : 'Sin categoría'; }
+function catEmoji(id) { if (id === '__tr') return '⇄'; const c = catById(id); return c ? c.emoji : '📦'; }
 function loanById(id) { return S.loans.find(l => l.id === id) || null; }
 function sortExpenses(list) {
   return list.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
@@ -359,6 +359,15 @@ function expenseRow(e) {
   if (e.method === 'importado') parts.push('Importado');
   if (e.method === 'recurrente') parts.push('🔁 Fijo');
   if (Number(e.cuotas) > 1) parts.push('a ' + e.cuotas + ' cuotas');
+  if (e.__tr) {
+    const fromA = accById(e.accId), toA = accById(e._tr ? e._tr.toId : null);
+    const subT = [fromA ? fromA.name : '', toA ? toA.name : '', e.note || ''].filter(Boolean).join(' · ');
+    return '<button class="row" data-act="openTransferRow" data-id="' + e.id + '">' +
+      '<span class="ricon">' + catEmoji('__tr') + '</span>' +
+      '<span class="rmain"><span class="rtitle">' + esc(e.desc) + '</span>' +
+      '<span class="rsub">' + esc(subT) + '</span></span>' +
+      '<span class="ramt">' + money(e.amount, 2, e.currency) + '</span></button>';
+  }
   return '<button class="row" data-act="openExpense" data-id="' + e.id + '">' +
     '<span class="ricon">' + catEmoji(e.catId) + '</span>' +
     '<span class="rmain"><span class="rtitle">' + esc(e.desc || catName(e.catId)) + '</span>' +
@@ -540,14 +549,33 @@ function applyFilters(list) {
   }
   if (f.cFrom) out = out.filter(e => tsToISO(e.createdAt) >= f.cFrom);
   if (f.cTo) out = out.filter(e => tsToISO(e.createdAt) <= f.cTo);
-  if (f.cats.length) out = out.filter(e => f.cats.indexOf(e.catId) >= 0 || (f.cats.indexOf('_none') >= 0 && !catById(e.catId)));
+  if (f.cats.length) out = out.filter(e => f.cats.indexOf(e.catId) >= 0 || (e.catId !== '__tr' && f.cats.indexOf('_none') >= 0 && !catById(e.catId)));
   if (f.accs.length) out = out.filter(e => f.accs.indexOf(e.accId) >= 0);
-  if (f.method !== 'all') out = out.filter(e => (e.method || 'manual') === f.method);
+  if (f.method !== 'all') out = out.filter(e => e.catId !== '__tr' && (e.method || 'manual') === f.method);
   const q = String(f.q || '').trim().toLowerCase();
   if (q) out = out.filter(e => ((e.desc || '') + ' ' + catName(e.catId) + ' ' + ((accById(e.accId) || {}).name || '') + ' ' + (e.note || '')).toLowerCase().indexOf(q) >= 0);
   return sortExpenses(out);
 }
-function filteredExpenses() { return applyFilters(S.expenses); }
+/* los pagos y transferencias entran en la misma lista de gastos, como un movimiento más */
+function moveFromTransfer(t) {
+  if (!t || t.kind === 'ajuste') return null;
+  const meta = (typeof TR_META !== 'undefined' && TR_META[t.kind]) || { i: '⇄', n: 'Transferencia' };
+  const to = accById(t.toId);
+  const etiqueta = (t.kind === 'transfer') ? 'Transferencia' : meta.n;
+  return {
+    id: t.id, __tr: true, _tr: t, date: t.date,
+    desc: etiqueta + (to ? ' · ' + to.name : ''),
+    amount: Number(t.amount) || 0, currency: t.cur || baseCur(),
+    amountBase: round2(Number(t.amountBase !== undefined ? t.amountBase : ((t.cur === baseCur() || !t.cur) ? (Number(t.amount) || 0) : (Number(t.amount) || 0) * (fxRate(t.cur) || 1)))),
+    catId: '__tr', accId: t.fromId, method: 'transfer', createdAt: t.createdAt || 0, note: t.note || ''
+  };
+}
+function allMoves() {
+  const arr = (S.expenses || []).slice();
+  (S.transfers || []).forEach(t => { const m = moveFromTransfer(t); if (m) arr.push(m); });
+  return arr;
+}
+function filteredExpenses() { return applyFilters(allMoves()); }
 
 function filterSummaryHtml(list) {
   if (!list.length) return '';
@@ -685,24 +713,6 @@ function viewGastos() {
   if (af) html += '<div class="small" style="margin:2px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(af) + '</div>';
 
   html += '<div id="glist" style="margin-top:10px">' + gastosListHtml() + '</div>';
-
-  // pagos y transferencias del mes: se ven aquí para que todo esté conectado (no cuentan en el presupuesto)
-  let trsMes = (S.transfers || []).filter(t => String(t.date || '').slice(0, 7) === UI.month);
-  if (UI.filter && UI.filter.accs && UI.filter.accs.length) trsMes = trsMes.filter(t => UI.filter.accs.indexOf(t.fromId) >= 0 || UI.filter.accs.indexOf(t.toId) >= 0);
-  if (trsMes.length && !UI.allMonths && !(UI.filter.from || UI.filter.to || (UI.filter.q && UI.filter.q.trim()))) {
-    trsMes.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    html += '<div class="section-title" style="margin-top:20px"><h2>Pagos y transferencias de ' + esc(monthLabel(UI.month).toLowerCase()) + '</h2><span class="small">' + trsMes.length + '</span></div>';
-    html += '<div class="rows">' + trsMes.slice(0, 8).map(t => {
-      const meta = (typeof TR_META !== 'undefined' && TR_META[t.kind]) || { i: '⇄', n: 'Transferencia' };
-      const fA = accById(t.fromId), tA = accById(t.toId);
-      return '<button class="row" data-act="openTransferRow" data-id="' + t.id + '"><span class="ricon">' + meta.i + '</span>' +
-        '<span class="rmain"><span class="rtitle">' + esc(meta.n + (tA ? ' · ' + tA.name : '')) + '</span>' +
-        '<span class="rsub">' + esc(fmtDay(t.date, true) + (fA ? ' · ' + fA.name : '') + (t.note ? ' · ' + t.note : '')) + '</span></span>' +
-        '<span class="ramt">' + money(t.amount, 2, t.cur) + '</span></button>';
-    }).join('') + '</div>';
-    html += '<div class="btn-row" style="margin-top:8px"><button class="btn sm" data-act="goTransfer">Ver todos los pagos y transferencias</button></div>' +
-      '<p class="small" style="margin:6px 2px 0">Los pagos de tarjetas, préstamos y deudas mueven el saldo de tus cuentas; no cuentan como gasto del presupuesto. Tócalos para verlos o eliminarlos.</p>';
-  }
 
   html += '</div>';
   return html;
