@@ -316,6 +316,7 @@ document.addEventListener('click', function (ev) {
     case 'saveExpenseAnother': saveExpenseFromSheet('', true); break;
     case 'deleteExpense': deleteExpense(el.getAttribute('data-id')); break;
     case 'toggleAllMonths': UI.allMonths = !UI.allMonths; render(); break;
+    case 'goMonth': UI.allMonths = false; UI.filter.from = ''; UI.filter.to = ''; UI.month = el.getAttribute('data-k') || UI.month; render(); break;
     case 'quickCat': UI.filter.cats = el.getAttribute('data-val') ? [el.getAttribute('data-val')] : []; render(); break;
     case 'quickAcc': UI.filter.accs = el.getAttribute('data-val') ? [el.getAttribute('data-val')] : []; render(); break;
     case 'openFilters': openFilterSheet(); break;
@@ -329,12 +330,33 @@ document.addEventListener('click', function (ev) {
     case 'apUndo': { const id = el.getAttribute('data-id'); S.expenses = S.expenses.filter(x => x.id !== id); saveState(); apDismiss(); render(); toast('Pago deshecho'); break; }
     case 'openLoanGo': closeSheet(); openLoan(el.getAttribute('data-id')); break;
     case 'acurtog': toggleAccCur(el.getAttribute('data-val')); break;
-    case 'toggleAccExp': { UI.accExpOpen = UI.accExpOpen || {}; const id = el.getAttribute('data-id'); UI.accExpOpen[id] = !UI.accExpOpen[id]; render(); break; }
+    case 'toggleAccExp': {
+      UI.accExpOpen = UI.accExpOpen || {};
+      const id = el.getAttribute('data-id');
+      UI.accExpOpen[id] = !UI.accExpOpen[id];
+      if (UI.accExpOpen[id]) {
+        // si este mes no tiene gastos de esa cuenta, abrir en el mes más reciente que sí tenga
+        const k0 = UI.month || monthKey(todayISO());
+        const mias = (S.expenses || []).filter(e => e.accId === id);
+        if (mias.length && !mias.some(e => String(e.date || '').slice(0, 7) === k0)) {
+          const meses = mias.map(e => String(e.date || '').slice(0, 7)).filter(Boolean).sort();
+          UI.month = meses[meses.length - 1] || k0;
+        }
+      }
+      render();
+      break;
+    }
     case 'accExpMonth': { UI.month = shiftMonth(UI.month || monthKey(todayISO()), Number(el.getAttribute('data-d')) || 0); render(); break; }
     case 'accExpAll': {
       const id = el.getAttribute('data-id');
       UI.filter = emptyFilter(); UI.filter.accs = [id];
+      UI.allMonths = false;
       UI.month = UI.month || monthKey(todayISO());
+      const miasA = (S.expenses || []).filter(e => e.accId === id);
+      if (miasA.length && !miasA.some(e => String(e.date || '').slice(0, 7) === UI.month)) {
+        const mesesA = miasA.map(e => String(e.date || '').slice(0, 7)).filter(Boolean).sort();
+        UI.month = mesesA[mesesA.length - 1] || UI.month;
+      }
       UI.accExpOpen = {};
       go('gastos');
       break;
