@@ -1117,42 +1117,98 @@ function dueItems(daysAhead) {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
+/* crea y aplica un pago/transferencia sin pasar por la hoja (para el ✓ de Próximos pagos) */
+function createTransferProgrammatic(o) {
+  const from = accById(o.fromId), to = accById(o.toId);
+  if (!from || !to) return null;
+  let cur = o.cur;
+  if (!cur) {
+    if (to.type === 'credito') {
+      const cb = accBalances(to);
+      cur = accCurrencies(to).find(c => (Number(cb[c]) || 0) > 0) || accCurrencies(to)[0] || baseCur();
+    } else cur = baseCur();
+  }
+  const amount = round2(Number(o.amount) || 0);
+  if (!(amount > 0)) return null;
+  const amountBase = round2(cur === baseCur() ? amount : amount * (fxRate(cur) || 1));
+  const applied = [];
+  const push = (acc, c, d) => { const x = accBalanceDelta(acc, c, d); if (x) applied.push(x); };
+  if (from.type === 'credito') push(from, accCurrencies(from)[0] || baseCur(), +amount);
+  else push(from, baseCur(), -amountBase);
+  let avanzo = false;
+  if (to.type === 'credito') push(to, cur, -amount);
+  else if (to.type === 'prestamo' && to.loanId) {
+    const l = loanById(to.loanId);
+    if (l && o.apply !== 'capital') {
+      const sumL = PFFin.loanSummary(l, todayISO());
+      const tot = (sumL.rows || []).length || 9999;
+      if ((sumL.paidCount || 0) < tot) { l.paidCount = Math.min((sumL.paidCount || 0) + 1, tot); l.paidTs = Date.now(); avanzo = true; }
+    }
+  }
+  else if (to.type === 'prestamo' || to.type === 'deuda') push(to, baseCur(), -amountBase);
+  else push(to, baseCur(), +amountBase);
+  const rec = {
+    id: uid(), date: o.date || todayISO(), kind: o.kind, fromId: from.id, toId: to.id, amount: amount, cur: cur,
+    amountBase: amountBase, note: String(o.note || '').trim(), applied: applied, createdAt: Date.now(),
+    loanId: (to.type === 'prestamo' && to.loanId) ? to.loanId : null, loanPaid: avanzo,
+    loanApply: (to.type === 'prestamo' && to.loanId) ? (o.apply || 'cuota') : null
+  };
+  S.transfers = Array.isArray(S.transfers) ? S.transfers : [];
+  S.transfers.push(rec);
+  if (S.settings) S.settings.lastPayFrom = from.id;
+  return rec;
+}
+
 /* ¿qué hago con este pago? — pregunta antes de registrar nada */
+function defaultPayFromId() {
+  const cash = cashAccounts();
+  const last = S.settings && S.settings.lastPayFrom;
+  if (last && cash.some(a => a.id === last)) return last;
+  const pref = cash.filter(a => a.type === 'ahorro' || a.type === 'corriente');
+  return ((pref.length ? pref : cash)[0] || {}).id || '';
+}
+
 function openDueAsk(ref) {
   const it = dueItems(400).find(x => x.ref === ref);
   if (!it) { toast('Ese pago ya no está en la lista'); return; }
   const p = String(ref).split('|');
   const tipo = p[0];
-  let html = sheetHead(it.title, '¿Qué hago con este pago?');
+  let html = sheetHead(it.title, 'Registrar el pago');
   html += '<div class="card tight"><div style="font-size:24px;font-weight:800;letter-spacing:-.02em">' + (it.amount ? money(it.amount, 2, baseCur()) : '') + '</div>' +
     '<div class="small" style="margin-top:2px">' + esc(fmtDay(it.date, true) + ' · ' + dueLabel(it.days) + (it.sub ? ' · ' + it.sub : '')) + '</div></div>';
+  html += '<div class="field" style="margin-top:10px"><div class="flabel">Fecha</div><input class="input" data-fk="dueDate" type="date" value="' + esc(it.date) + '"></div>';
   if (tipo === 'rec') {
     const r = (S.recurring || []).find(x => x.id === p[1]);
     const esTr = r && r.kind === 'transfer';
-    html += '<div class="field" style="margin-top:10px"><div class="flabel">Fecha con la que se registra</div><input class="input" data-fk="dueDate" type="date" value="' + esc(it.date) + '"></div>';
     html += '<div class="btn-row" style="margin-top:4px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">' +
       (esTr ? 'Registrar el pago ahora' : (r && r.kind === 'ingreso' ? 'Registrar el ingreso ahora' : 'Registrar el gasto ahora')) + '</button></div>';
-    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Ya lo pagué: quitarlo de la lista SIN registrar</button></div>';
-    html += '<div class="hint">El botón verde <b>anota el movimiento</b> (gasto, ingreso o pago) con la fecha de arriba y pasa al próximo mes. El botón blanco <b>no anota nada</b>: solo quita el aviso y pasa al próximo mes.</div>';
-  } else if (tipo === 'loan') {
-    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">Marcar la cuota como pagada</button></div>';
-    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista</button></div>';
-    html += '<div class="hint">«Marcar como pagada» avanza la tabla de amortización (sube «Cuotas ya pagadas»). «Solo quitarlo» lo oculta sin tocar la tabla.</div>';
+    html += '<div class="hint">Se anota el movimiento con esa fecha y el aviso pasa al próximo mes. Si todavía no lo has pagado, toca Cancelar.</div>';
   } else {
-    const acc = accById(p[1]);
-    const esTarj = acc && acc.type === 'credito';
-    html += '<div class="btn-row" style="margin-top:12px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="pay">' +
-      (esTarj ? 'Ir a pagar la tarjeta…' : (acc && acc.type === 'deuda' ? 'Ir a pagar la deuda…' : 'Ir a pagar…')) + '</button></div>';
-    html += '<div class="btn-row"><button class="btn sm block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="skip">Solo quitarlo de la lista (ya lo pagué)</button></div>';
-    html += '<div class="hint">«Ir a pagar» abre el pago con el monto precargado (ahí eliges cuenta, moneda y fecha). «Solo quitarlo» lo quita de la lista hasta la próxima fecha, sin tocar saldos.</div>';
+    const dest = tipo === 'loan' ? accForLoan(p[1]) : accById(p[1]);
+    if (!dest) { toast('No encontré la cuenta de ese pago'); return; }
+    const multiCur = dest.type === 'credito' && accCurrencies(dest).length > 1 && Object.keys(accBalances(dest)).filter(c => (Number(accBalances(dest)[c]) || 0) > 0).length > 1;
+    if (multiCur) {
+      html += '<div class="btn-row" style="margin-top:4px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="pay">Ir a pagar la tarjeta (tiene saldo en varias monedas)…</button></div>';
+      html += '<div class="hint">Esta tarjeta tiene saldo en más de una moneda: en la hoja de pago eliges la moneda y ves el saldo de cada una.</div>';
+    } else {
+      const cash = cashAccounts();
+      const fromId = defaultPayFromId();
+      html += '<div class="field"><div class="flabel">Sale de</div><select class="input" data-fk="dueFrom">' +
+        cash.map(a => '<option value="' + a.id + '"' + (a.id === fromId ? ' selected' : '') + '>' + esc(accIcon(a) + ' ' + a.name) + ' · ' + esc(money(accBalance(a), 2)) + '</option>').join('') + '</select></div>';
+      html += '<div class="field"><div class="flabel">Monto</div><div class="amount-wrap"><span class="cur">' + esc(curSym(baseCur())) + '</span>' +
+        '<input data-fk="dueAmount" type="text" inputmode="decimal" autocomplete="off" value="' + esc(String(round2(it.amount || 0))) + '"></div></div>';
+      html += '<div class="btn-row" style="margin-top:4px"><button class="btn primary block" data-act="dueAct" data-ref="' + esc(ref) + '" data-do="reg">Registrar el pago ahora</button></div>';
+      const destinoTxt = dest.type === 'credito' ? 'baja la deuda de la tarjeta' : (dest.type === 'deuda' ? 'baja la deuda' : 'marca la cuota pagada');
+      html += '<div class="hint">Al registrarlo se <b>resta de la cuenta que elijas</b> y se ' + destinoTxt + '. Si todavía no lo has pagado, toca Cancelar.</div>';
+    }
   }
   html += '<div class="btn-row sheet-foot"><button class="btn" data-act="closeSheet">Cancelar</button></div>';
   openSheet(html);
 }
 function dueAct(ref, act) {
   const shD = document.querySelector('#sheetRoot .sheet');
-  const dateEl = shD ? shD.querySelector('[data-fk="dueDate"]') : null;
-  const fechaElegida = dateEl && dateEl.value ? dateEl.value : '';
+  const v = k => { const e = shD ? shD.querySelector('[data-fk="' + k + '"]') : null; return e ? e.value : ''; };
+  const fechaElegida = v('dueDate') || todayISO();
   if (act === 'pay') {
     const p = String(ref).split('|');
     const acc = accById(p[1]);
@@ -1167,7 +1223,28 @@ function dueAct(ref, act) {
     else openTransferSheet({ kind: 'transfer', toId: acc.id });
     return;
   }
-  markDueDone(ref, act === 'skip' ? 'skip' : 'reg', fechaElegida);
+  if (act === 'skip') { markDueDone(ref, 'skip', fechaElegida); return; }
+  // act === 'reg'
+  const p = String(ref).split('|');
+  if (p[0] === 'rec') { markDueDone(ref, 'reg', fechaElegida); return; }
+  const dest = p[0] === 'loan' ? accForLoan(p[1]) : accById(p[1]);
+  if (!dest) { toast('No encontré la cuenta de ese pago'); return; }
+  const fromId = v('dueFrom') || defaultPayFromId();
+  const rawAmt = v('dueAmount');
+  const amt = rawAmt ? PFParsers.parseAmount(rawAmt) : (it_amountForRef(ref) || 0);
+  const kind = dest.type === 'credito' ? 'ccpay' : (dest.type === 'deuda' ? 'debtpay' : 'loanpay');
+  const rec = createTransferProgrammatic({ kind: kind, fromId: fromId, toId: dest.id, amount: amt, date: fechaElegida, note: 'Pago ' + (dest.name || '') });
+  if (!rec) { toast('No se pudo registrar: revisa el monto y la cuenta de origen'); return; }
+  S.settings.paidSkip = S.settings.paidSkip || {};
+  S.settings.paidSkip[ref] = fechaElegida;
+  saveState(); closeSheet();
+  UI.month = monthKey(fechaElegida);
+  render();
+  toast('Pago registrado · ' + money(rec.amount, 2, rec.cur) + ' · ' + fmtDay(fechaElegida));
+}
+function it_amountForRef(ref) {
+  const local = dueItems(400).find(x => x.ref === ref);
+  return local ? local.amount : 0;
 }
 
 /* marcar un pago próximo como realizado: 'reg' lo registra; 'skip' solo lo quita hasta la próxima fecha */
@@ -1340,10 +1417,10 @@ function viewVencimientos() {
         '<span class="ramt">' + (it.amount ? money(it.amount, 0) : '') + '</span>' +
         '<button class="icon-btn" data-act="dueAsk" data-ref="' + esc(it.ref || '') + '" aria-label="Marcar como realizado" title="Ya lo pagué">✓</button></div>';
     }).join('') + '</div>';
-    html += '<p class="small" style="margin:8px 2px 0">Toca <b>✓</b> en un pago que ya hiciste: la app te pregunta si quieres <b>registrarlo</b> (fijo o cuota) o solo <b>quitarlo de la lista</b> hasta la próxima fecha.</p>';
+    html += '<p class="small" style="margin:8px 2px 0">Toca <b>✓</b> en un pago que ya hiciste: se abre la hoja para <b>registrarlo</b> (con fecha, cuenta de origen y monto ya puestos) y se resta de tu cuenta y baja la deuda. Si no lo has pagado todavía, simplemente no toques ✓.</p>';
     const skips = Object.keys(S.settings.paidSkip || {});
     if (skips.length) {
-      html += '<div class="section-title" style="margin-top:16px"><h2>Marcados como realizados</h2><span class="small">' + skips.length + '</span></div><div class="rows">' +
+      html += '<div class="section-title" style="margin-top:16px"><h2>Ya atendidos (ocultos hasta su próxima fecha)</h2><span class="small">' + skips.length + '</span></div><div class="rows">' +
         skips.slice(-10).reverse().map(k => {
           const pp = String(k).split('|');
           const acc = pp[1] ? accById(pp[1]) : null;
